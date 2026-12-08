@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Exact, source-linked instruction maintenance. No commands from documents are executed.
+import { realpathSync } from 'node:fs';
 import { resolve, posix } from 'node:path';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { TextDecoder } from 'node:util';
 import { readCheckup } from './checkup.mjs';
 import { parseProjectJson, ProjectJsonError } from './project-json.mjs';
@@ -214,7 +215,12 @@ export function main(args, root = process.cwd(), input) {
   if (action === 'audit-packs' && !rest.length) return JSON.stringify(auditCatalogPacks(resolve(fileURLToPath(new URL('../..', import.meta.url)))), null, 2) + '\n';
   stop('Use review (hunks JSON on stdin), save <review-hash> --approved (review JSON on stdin), review-undo <backup>, undo <backup> <undo-hash> --approved, or audit-packs.');
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// Compare real paths: a launch through a symlinked or junctioned folder must still run the CLI.
+function isMainModule() {
+  try { return !!process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+
+if (isMainModule()) {
   try {
     const chunks = []; let size = 0;
     if (!process.stdin.isTTY && ['review', 'save'].includes(process.argv[2])) for await (const chunk of process.stdin) {

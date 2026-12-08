@@ -2,22 +2,29 @@
 // dispatch.mjs -- `forge dispatch` (HH-ORCH-03 step B). Zero AI inside; plain code moves state.
 // Justified: orchestrates the local claude/codex CLIs over coord-state/1 under an owner authorization file; no MCP server or Skill provides this.
 //
-//   forge dispatch run --root <stateRoot> [--execute]   one dry-run pass; --execute is refused (below)
+//   forge dispatch run --root <stateRoot> [--execute]   one dry-run pass; `run --execute` is refused (below)
 //   forge dispatch status --root <stateRoot>
 //   forge dispatch stop <task>|--all --root <stateRoot>  kill the worker tree, task -> blocked
 //   forge dispatch pause | resume                        create/remove the STOP file (all projects)
 //   forge dispatch confirm-auth --root <stateRoot>       owner confirms the current authorization file
+//   forge dispatch relay --root <project> [--execute] [--allow-state-checks]   S7 mailbox: plan or start measured tools, paste packets for the rest
 //   forge dispatch auth init <project>                   write a DRAFT, unconfirmed authorization file (never overwrites)
 //   forge dispatch auth show <project>                   read-only: state, lanes, hash; never prints file contents
 //   forge dispatch auth confirm <project> [--sha256 <hex>]  owner confirms the exact bytes now on disk (a draft is refused)
 //   forge dispatch config-template --project <name> ...  print a dispatch.json with resolved CLI paths
 //
-// Unattended execution is DISABLED (HH-ORCH-03 amendment v1, owner-approved 2026-10-09): every
-// --execute pass refuses with EXECUTION_DISABLED before it reads the STOP file, takes the run lock,
+// Unattended execution of `run` is DISABLED (HH-ORCH-03 amendment v1, owner-approved 2026-10-09): every
+// `run --execute` pass refuses with EXECUTION_DISABLED before it reads the STOP file, takes the run lock,
 // opens the ledger, touches STATE.json or a worktree, runs a preflight or spawns anything. There is no
 // flag, environment variable or dependency switch that skips the refusal; re-enabling it is a reviewed
 // code change in HH-ORCH-04 once S4 (enforced isolation) and S5 (portfolio enrollment) exist. The
 // execute-pass code below is kept for that change and is unreachable until then.
+//
+// `relay --execute` is a separate, narrower path (S7, 5.3.0) and is NOT covered by that refusal: it
+// starts Claude Code or Grok Build on one mailbox request, and only with a confirmed owner
+// authorization file that has a "relay" lane, no STOP file, an atomic claim per message and a time box.
+// Known limit: the shell rule for `git commit` cannot exclude `--no-verify`; the request text forbids
+// it and an accepted answer waits for review (PLATFORMS.md, "Known limits").
 //
 // Order of an --execute pass (when re-enabled): STOP file -> project run lock -> config -> authorization hash ->
 // collect finished workers (state change first, ledger finalized after) -> release expired leases
@@ -27,12 +34,13 @@
 // Exit 0 ok (including "nothing to do"), 1 refused/failed, 2 usage.
 
 import { lstatSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as S from './state-lib.mjs';
 import * as D from './dispatch-lib.mjs';
 import { inspectRoot, rootSyntaxError } from './portfolio-policy.mjs';
+import * as R from './relay.mjs';
 
 const readText = (p) => (existsSync(p) ? readFileSync(p, 'utf8') : '');
 const escapeRe = (x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -476,6 +484,99 @@ export async function status({ stateRoot, env = process.env, now = Date.now() })
   } finally { db.close(); }
 }
 
+// ---------------------------------------------------------------------------- relay mailbox (S7, 5.3.0)
+// forge dispatch relay --root <project> [--execute]
+// Reads <project>/.vibepromptrig/relay/. A tool that passed the probe gets an adapter (claude-code,
+// grok-build); any other tool, or a measured tool whose command is missing here, gets a paste packet
+// and the status needs-paste with the measured reason. A dry run starts nothing. --execute needs the
+// owner authorization file, confirmed, with a "relay" lane, this folder enrolled under the same
+// project name in the owner's portfolio file, and honours the STOP file. This path is
+// separate from `run --execute`, which stays disabled. An answer counts only through R.recordResult.
+export const RELAY_ACTIONS = Object.freeze(['edit-owned-paths', 'run-tests', 'local-commit']);
+export async function relayAuthorization({ project, env, root }) {
+  if (typeof project !== 'string' || !project) return { ok: false, reason: 'the relay state has no project name; run: node scripts/forge/relay.mjs init --root <project> --project <name>' };
+  // The project name comes from state.json, which any tool can write. So the name alone opens nothing:
+  // the owner's portfolio file (outside the project) must enroll this very folder under that name,
+  // the same binding `run` uses.
+  if (typeof root !== 'string' || !root) return { ok: false, reason: 'no project folder given; authorization is bound to a folder' };
+  const enrolled = portfolioAtRoot(D.runtimeDir(env), resolve(root));
+  if (enrolled.enrollmentRefused || enrolled.entry?.id !== project) return { ok: false, reason: `this folder is not enrolled as project ${project} in ${enrolled.path}; the owner adds {"id":"${project}","stateRoot":"<this folder>"} to "projects" there. The name in state.json alone grants nothing` };
+  const shown = await authShow({ project, env });
+  if (shown.state !== 'confirmed') return { ok: false, reason: `authorization for ${project} is ${shown.state} (${shown.path}); the owner edits it and runs: forge dispatch auth confirm ${project}` };
+  // A relay worker edits files, runs the allowed checks and commits, so the lane must grant exactly those.
+  const lane = shown.lanes.find((l) => l.lane === 'relay'), missing = RELAY_ACTIONS.filter((a) => !lane?.actions.includes(a));
+  if (missing.length) return { ok: false, reason: `authorization for ${project} needs a "relay" lane that grants ${RELAY_ACTIONS.join(', ')}; missing: ${missing.join(', ')} (${shown.path}); the owner adds it and confirms the file again` };
+  return { ok: true };
+}
+// Start one relay worker and wait for it without blocking: STOP is polled while it runs and cancels
+// the whole process tree; the time box does the same.
+function runRelayWorker(argv, { cwd, input, env, timeoutMs }, { isStopped, pollMs = 2000 }) {
+  return new Promise((done) => {
+    let child, stopped = false, timedOut = false, poll, timer;
+    const finish = (status) => { clearInterval(poll); clearTimeout(timer); done({ status, stopped, timedOut }); };
+    const cancel = () => { try { D.killTree(child.pid); } catch { /* fall through */ } try { child.kill(); } catch { /* already gone */ } };
+    // Off Windows the worker leads its own process group, so cancel reaches everything it started.
+    try { child = spawn(argv[0], argv.slice(1), { cwd, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'ignore', 'ignore'] }); }
+    catch { return done({ status: null, stopped, timedOut }); }
+    child.on('error', () => finish(null));
+    child.on('close', (code) => finish(code));
+    child.stdin.on('error', () => {});
+    child.stdin.end(input ?? '');
+    poll = setInterval(() => { if (!stopped && isStopped()) { stopped = true; cancel(); } }, pollMs);
+    timer = setTimeout(() => { timedOut = true; cancel(); }, timeoutMs);
+  });
+}
+export async function relayRun({ projectRoot, execute = false, allowStateChecks = false, env = process.env, deps = {} }) {
+  const root = resolve(projectRoot), state = R.readMailboxState(root);
+  // The owner switch trusts state.json, so it is refused when state.json could have come from a pulled branch.
+  if (allowStateChecks && R.trackedByGit(root, '.vibepromptrig/relay/state.json')) throw new S.StateError('RELAY_STATE_TRACKED', '--allow-state-checks is refused: .vibepromptrig/relay/state.json is tracked by git, so its allowedChecks can change with a pulled branch; review it and take it out of the git index first');
+  const report = { project: state.project, execute, stopped: false, messages: [], note: 'an answered message has a commit and check output and still waits for review' };
+  const stopFile = D.stopFile(D.runtimeDir(env)), isStopped = () => (deps.stopped ? deps.stopped() : existsSync(stopFile));
+  const halt = () => { report.stopped = true; report.reason = `STOP file present at ${stopFile}`; };
+  if (execute) {
+    const auth = await (deps.authorize ?? relayAuthorization)({ project: state.project, env, root });
+    if (!auth.ok) throw new S.StateError('RELAY_NOT_AUTHORIZED', auth.reason);
+    if (isStopped()) { halt(); return report; }
+  }
+  const resolveCommand = deps.resolveCommand ?? ((tool) => R.resolveToolCommand(tool, { env }));
+  const settle = (row, message) => {
+    if (row.status === 'answered') return { id: row.id, to: row.to, status: 'answered', commit: row.commit };
+    if (existsSync(join(R.mailboxPaths(root, row.to).outbox, `${row.id}.result.json`))) return { to: row.to, ...R.recordResult(root, row.id) };
+    return message;
+  };
+  for (const row of R.relayStatus(root)) {
+    if (row.status === 'invalid') { report.messages.push({ id: row.id, to: row.to, status: 'invalid', reason: row.reason }); continue; }
+    if (row.status !== 'pending') { report.messages.push(settle(row, { id: row.id, to: row.to, status: row.status, reason: row.reason, ...(row.packet ? { packet: row.packet } : {}), ...(row.exitCode !== null ? { exitCode: row.exitCode } : {}) })); continue; }
+    // A request that git tracks came in with a commit or a pulled branch, not through `relay send` on this machine.
+    if (R.trackedByGit(root, `.vibepromptrig/relay/${row.to}/inbox/${row.id}.json`)) { report.messages.push({ id: row.id, to: row.to, status: 'invalid', reason: 'the inbox file is tracked by git, so it may have arrived with a pulled branch; the dispatcher only handles requests written on this machine (review it, then take it out of the git index)' }); continue; }
+    const message = R.findRequest(root, row.id);
+    const paste = (why) => { const p = R.writePastePacket(root, message, why); return settle({ ...row, status: 'needs-paste' }, { id: row.id, to: row.to, status: 'needs-paste', reason: p.reason, packet: p.path }); };
+    if (R.TOOLS[row.to].dispatch !== 'auto') { report.messages.push(paste()); continue; }
+    let command;
+    try { command = resolveCommand(row.to); }
+    catch (e) { report.messages.push(paste(`${R.TOOLS[row.to].label} passed the probe on 2026-12-04 but its command is not available on this machine: ${e.message}`)); continue; }
+    let built;
+    try { built = R.buildRelayCommand(row.to, command, { root, message, allowStateChecks }); }
+    catch (e) { report.messages.push({ id: row.id, to: row.to, status: 'invalid', reason: e.message }); continue; }
+    if (!execute) { report.messages.push({ id: row.id, to: row.to, status: 'planned', argv: built.argv }); continue; }
+    // STOP is checked again before every launch, so a pause during an earlier worker starts nothing more.
+    if (isStopped()) { halt(); break; }
+    // Claimed atomically before the launch, so a crash, a second run or a second dispatcher never starts the same message twice.
+    if (!R.claimMessage(root, row.id, row.to)) { report.messages.push({ id: row.id, to: row.to, status: 'dispatched', reason: 'already claimed by another dispatcher run' }); continue; }
+    if (built.promptFile) { mkdirSync(dirname(built.promptFile), { recursive: true }); writeFileSync(built.promptFile, built.prompt); }
+    const workerEnv = { ...env, GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true' }, timeoutMs = deps.timeoutMs ?? state.timeboxMin * 60000;
+    const done = deps.spawn
+      ? await deps.spawn(built.argv[0], built.argv.slice(1), { cwd: root, input: built.input ?? '', encoding: 'utf8', windowsHide: true, timeout: timeoutMs, env: workerEnv })
+      : await runRelayWorker(built.argv, { cwd: root, input: built.input ?? '', env: workerEnv, timeoutMs }, { isStopped, pollMs: deps.pollMs });
+    if (done?.stopped) { R.markStopped(root, row.id); report.messages.push({ id: row.id, to: row.to, status: 'stopped', reason: 'the STOP file appeared while the tool was running; it was cancelled' }); halt(); break; }
+    const exitCode = done?.status ?? null;
+    const settled = settle({ ...row, status: 'dispatched' }, null);
+    if (settled) report.messages.push(settled);
+    else { R.markNoAnswer(root, row.id, exitCode); report.messages.push({ id: row.id, to: row.to, status: 'no-answer', exitCode, reason: `the tool exited ${exitCode ?? 'without a code'} and wrote no answer` }); }
+  }
+  return report;
+}
+
 export async function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = (s) => process.stderr.write(`${s}\n`), env = process.env } = {}) {
   // Re-review R2: a null-prototype map keeps every supplied flag as an own key ("--__proto__" included),
   // so unknown-flag validation sees it; a plain {} would route "__proto__" to the prototype setter.
@@ -529,9 +630,10 @@ export async function main(argv, { out = (s) => process.stdout.write(`${s}\n`), 
       const a = await authConfirm({ project, env, expectSha256: shaGiven ? flags.sha256 : null });
       out(`confirmed ${a.path} sha256 ${a.sha256}`); return 0;
     }
-    if (typeof flags.root !== 'string') { err('usage: forge dispatch <run|status|stop|confirm-auth> --root <stateRoot> | auth <init|confirm|show> <project> | pause | resume | config-template'); return 2; }
+    if (typeof flags.root !== 'string') { err('usage: forge dispatch <run|status|stop|confirm-auth|relay> --root <stateRoot> | auth <init|confirm|show> <project> | pause | resume | config-template'); return 2; }
     const stateRoot = resolve(flags.root);
     const metricsPath = typeof flags.metrics === 'string' ? resolve(flags.metrics) : null;
+    if (cmd === 'relay') { out(JSON.stringify(await relayRun({ projectRoot: stateRoot, execute: flags.execute === true, allowStateChecks: flags['allow-state-checks'] === true, env }), null, 2)); return 0; }
     if (cmd === 'run') { out(JSON.stringify(await runOnce({ stateRoot, execute: flags.execute === true, env, deps: { metricsPath } }), null, 2)); return 0; }
     if (cmd === 'stop') { out(JSON.stringify(await stop({ stateRoot, task: positional[1] ?? null, all: flags.all === true, env, deps: { metricsPath } }))); return 0; }
     if (cmd === 'confirm-auth') { const a = await confirmAuth({ stateRoot, env }); out(`confirmed ${a.path} sha256 ${a.sha256}`); return 0; }

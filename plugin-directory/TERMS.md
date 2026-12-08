@@ -1,6 +1,6 @@
 # Terms of use: VibePromptRig Lite
 
-Effective 2026-11-19. Applies to the plugin vibepromptrig-lite, version 5.2.5 and later until replaced.
+Effective 2026-11-19. Applies to the plugin vibepromptrig-lite, version 5.3.0 and later until replaced.
 
 1. **License.** The plugin is released under the MIT license in the LICENSE file. You may use, copy, change and share it under those terms.
 2. **No service.** The plugin is a set of Markdown files. The publisher runs no service for it and offers no uptime, support level or service agreement.

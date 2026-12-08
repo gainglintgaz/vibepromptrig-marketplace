@@ -47,11 +47,11 @@ export async function openAutomaticCloudCoordinator({projects,maxActions=24}={},
   const s=snapshot(h);
   if(!s.requestId||['sessionId','requestId','inputSha','generation'].some(k=>event[k]!==s[k]))fail('EVENT_BINDING');
  }
- async function pass({event}={}){
+ async function pass({event,signal=null}={}){
   if(closed)fail('COORDINATOR_CLOSED');if(running)fail('COORDINATOR_BUSY');
   if(event!==undefined)validateEvent(event);
   running=true;
-  const observed=new Set(),failed=new Map(),actions=[];
+  const observed=new Set(),failed=new Map(),actions=[];let stoppedBeforeOperation=false;
   try{
    let progress=true;
    while(progress&&actions.length<maxActions){
@@ -60,6 +60,9 @@ export async function openAutomaticCloudCoordinator({projects,maxActions=24}={},
     // the whole action budget with retries while another has actionable state.
     for(const h of handles){
      if(actions.length>=maxActions)break;
+     // Per-operation deadline: a stop or --expires-at that arrives during one operation
+     // keeps every later operation of this pass from starting.
+     if(signal?.aborted){stoppedBeforeOperation=true;progress=false;break;}
      const p=h.registration,k=key(p);if(failed.has(k))continue;
      let before,operation;
      try{
@@ -81,7 +84,7 @@ export async function openAutomaticCloudCoordinator({projects,maxActions=24}={},
      }
     }
    }
-   return {mode:dependencies.simulated?'SIMULATED':'host-driven',actions,actionLimitReached:actions.length>=maxActions,projects:handles.map(h=>{
+   return {mode:dependencies.simulated?'SIMULATED':'host-driven',actions,actionLimitReached:actions.length>=maxActions,stoppedBeforeOperation,projects:handles.map(h=>{
     const p=h.registration;let status;
     try{status=snapshot(h);}catch{status={phase:'held',code:'PROJECT_STATUS_HELD'};}
     return {tenantId:p.tenantId,projectId:p.projectId,root:p.root,status,error:failed.get(key(p))||null};
@@ -101,7 +104,7 @@ export async function openAutomaticCloudCoordinator({projects,maxActions=24}={},
    catch{return finish('event-source-held');}
    while(passes.length<maxPasses&&!signal?.aborted){
     let report;
-    try{report=await pass(event===undefined?{}:{event});}
+    try{report=await pass(event===undefined?{signal}:{event,signal});}
     catch(error){if(error.code!=='EVENT_BINDING')throw error;report={eventRejected:'EVENT_BINDING',projects:[],actions:[]};}
     passes.push(report);event=undefined;
     if(report.projects.length&&report.projects.every(p=>p.status.phase==='done'))return finish('terminal');

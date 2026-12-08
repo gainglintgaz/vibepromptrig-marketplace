@@ -8,7 +8,10 @@
 //   forge state lane <name> --owner <agent> --paths <glob,...> --approved-by "<who, when>"
 //   forge state add --id <id> --title <t> --owner <agent> --lane <lane> [--paths a,b] [--depends-on x,y]
 //                   [--acceptance <text>] [--requires slot,slot] [--worker-actions a,b] [--timebox <min>] [--priority <n>]
-//   forge state set <task> <field> <value>
+//                   [--type build|review|research|docs|release|decision|owner|probe] [--due YYYY-MM-DD] [--horizon now|next|later] [--milestone <id>]
+//   forge state set <task> <field> <value>   (fields include type, due, horizon, milestone)
+//   forge state owner-done <id>   (move an owner action to doneOwnerActions)
+//   forge state milestone <id> --title <t> --due YYYY-MM-DD
 //   forge state lease <task> --agent <name> --worktree <dir> [--minutes <n>] [--pid <n>]
 //   forge state heartbeat <task> --agent <name> --worktree <dir> [--minutes <n>]
 //   forge state receipt <task> <receipt.json> --agent <name> --worktree <dir>
@@ -21,7 +24,7 @@
 // coordinator pass the canonical root explicitly). Events are disabled unless --metrics
 // explicitly selects an output file. Exit 0 ok, 1 refused or failed, 2 usage.
 
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -75,7 +78,7 @@ export async function run(argv, { out = (s) => process.stdout.write(`${s}\n`), e
   try {
     const { positional, flags } = parseArgs(argv);
     const cmd = positional[0];
-    if (!cmd || cmd === 'help' || flags.help) { out('forge state <init|validate|next|lane|add|set|lease|heartbeat|receipt|evidence|accept|block|unblock|promote|release-expired|pack> ... (see scripts/forge/state.mjs header)'); return 0; }
+    if (!cmd || cmd === 'help' || flags.help) { out('forge state <init|validate|next|lane|add|milestone|owner-done|set|lease|heartbeat|receipt|evidence|accept|block|unblock|promote|release-expired|pack> ... (see scripts/forge/state.mjs header)'); return 0; }
     const root = cmd === 'init' && typeof flags.root !== 'string' ? process.cwd() : resolveRoot(flags);
     const metricsPath = typeof flags.metrics === 'string' ? resolve(flags.metrics) : null;
     const base = { metricsPath };
@@ -98,9 +101,11 @@ export async function run(argv, { out = (s) => process.stdout.write(`${s}\n`), e
       }
       case 'lane': S.setLane(root, { ...base, lane: task, owner: flags.owner, paths: list(flags.paths), approvedBy: flags['approved-by'] }); out(`lane ${task} -> ${flags.owner}`); return 0;
       case 'add': {
-        const r = S.addTask(root, { ...base, id: flags.id, title: flags.title, owner: flags.owner, lane: flags.lane, paths: list(flags.paths), dependsOn: list(flags['depends-on']), acceptance: typeof flags.acceptance === 'string' ? flags.acceptance : '', requires: list(flags.requires), workerActions: list(flags['worker-actions']), timeboxMin: flags.timebox, priority: flags.priority ? Number(flags.priority) : 100 });
+        const r = S.addTask(root, { ...base, id: flags.id, title: flags.title, owner: flags.owner, lane: flags.lane, paths: list(flags.paths), dependsOn: list(flags['depends-on']), acceptance: typeof flags.acceptance === 'string' ? flags.acceptance : '', requires: list(flags.requires), workerActions: list(flags['worker-actions']), timeboxMin: flags.timebox, priority: flags.priority ? Number(flags.priority) : 100, type: flags.type, due: flags.due, horizon: flags.horizon, milestone: flags.milestone });
         out(`added ${flags.id} (${r.state.tasks.find((t) => t.id === flags.id).stage})`); return 0;
       }
+      case 'owner-done': S.completeOwnerAction(root, { ...base, id: task }); out(`owner action ${task} -> done`); return 0;
+      case 'milestone': S.setMilestone(root, { ...base, id: task, title: flags.title, due: flags.due }); out(`milestone ${task} -> ${flags.due}`); return 0;
       case 'set': S.setField(root, { ...base, task, field: positional[2], value: positional[3] }); out(`set ${task}.${positional[2]}`); return 0;
       case 'lease': S.lease(root, { ...base, task, agent: flags.agent, worktree: flags.worktree, minutes: flags.minutes ?? S.LEASE_DEFAULT_MIN, pid: flags.pid ? Number(flags.pid) : null }); out(`leased ${task} to ${flags.agent}`); return 0;
       case 'heartbeat': S.heartbeat(root, { ...base, task, agent: flags.agent, worktree: flags.worktree, minutes: flags.minutes }); out(`renewed ${task}`); return 0;
@@ -127,6 +132,11 @@ export async function run(argv, { out = (s) => process.stdout.write(`${s}\n`), e
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+// Compare real paths: a launch through a symlinked or junctioned folder must still run the CLI.
+function isMainModule() {
+  try { return !!process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+
+if (isMainModule()) {
   run(process.argv.slice(2)).then((code) => process.exit(code));
 }

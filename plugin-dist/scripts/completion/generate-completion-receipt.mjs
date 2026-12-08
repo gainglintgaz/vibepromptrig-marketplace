@@ -4,8 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
+import { DEFAULT_LEDGER, parseLedger, taskMatches, unverified } from './assumption-ledger.mjs';
+
 function parse(argv) {
-  const allowed = new Set(['--scope', '--desc', '--env', '--source-sha', '--work-author', '--criteria-file', '--commands-file', '--gaps-file', '--production-file', '--output', '--root']);
+  const allowed = new Set(['--scope', '--desc', '--env', '--source-sha', '--work-author', '--criteria-file', '--commands-file', '--gaps-file', '--production-file', '--assumptions-file', '--output', '--root']);
   const result = {};
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i], value = argv[i + 1];
@@ -45,6 +47,12 @@ try {
   const head = git(root, ['rev-parse', 'HEAD']);
   if (args['source-sha'] !== head) throw new Error('--source-sha must equal current HEAD; ancestor receipts are stale');
   const readJson = (file, label) => JSON.parse(readFileSync(safePath(root, file, label), 'utf8'));
+  // Unverified assumptions travel with the manifest. A named ledger must exist; the default one is
+  // picked up when present so it cannot be left off by forgetting a flag.
+  const ledger = args['assumptions-file'] || (existsSync(resolve(root, DEFAULT_LEDGER)) ? DEFAULT_LEDGER : null);
+  const parsed = ledger ? parseLedger(readFileSync(safePath(root, ledger, '--assumptions-file'), 'utf8')) : null;
+  // A ledger left over from another task is still listed, but the manifest says it did not match.
+  const matched = parsed ? taskMatches(parsed.task, args.scope, args.desc) : false;
   const created = new Date();
   const receipt = {
     schema_version: 3,
@@ -58,11 +66,13 @@ try {
     acceptance_criteria: readJson(args['criteria-file'], '--criteria-file'),
     verification_records: readJson(args['commands-file'], '--commands-file'),
     known_gaps: readJson(args['gaps-file'], '--gaps-file'),
+    ...(parsed ? { unverified_assumptions: unverified(parsed), assumption_ledger: { task: parsed.task, task_matched: matched } } : {}),
     ...(args['production-file'] ? { production_verification: readJson(args['production-file'], '--production-file') } : {}),
   };
   mkdirSync(dirname(destination), { recursive: true });
   writeFileSync(destination, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
   console.log(`Evidence manifest generated: ${destination}`);
+  if (parsed && !matched) console.log('Assumption ledger: its Task: line could not be matched to --scope or --desc; check the listed lines belong to this work.');
   console.log('This records internal evidence integrity only; it does not prove execution, independent review, approval, or completion.');
 } catch (error) {
   console.error(`ERROR: ${error instanceof Error ? error.message : String(error)}`);

@@ -1,0 +1,57 @@
+---
+name: start
+description: "See one short screen at the start of a session: goal, how you will know it is done, what is in scope, the decisions still open and the assumptions nobody checked. Nothing is saved unless you agree."
+---
+
+> **Needs Codex or ChatGPT with your project folder open.** It reads three Markdown files in your project. In chat, paste the files you have (or just describe the goal) and ask for the same screen.
+
+# /start -- one screen before you build
+
+## When
+
+At the start of a session, or whenever you lose track of what this session is for. In the full
+edition the session-start hook prints this screen by itself when the files below exist; this skill
+is the same thing for tools without hooks, and it is how the goal gets written down.
+
+## 1. Read, never write yet
+
+Read what exists. Skip anything missing; never open secret or credential files.
+
+| Shows | Comes from |
+|---|---|
+| Goal, acceptance, scope | `.vibepromptrig/session.md` (lines starting `Goal:`, `Acceptance:`, `Scope:`) |
+| Open decisions | cards marked `PENDING` in `PENDING_APPROVALS.md` (see `/decide`) |
+| Assumptions | `.vibepromptrig/assumptions.md` (see `/assume`) |
+
+## 2. Print the screen: at most 12 lines
+
+```text
+[PREFLIGHT] This session
+  Goal:       Ship the settings page
+  Acceptance: Page saves and reloads values
+  Scope:      src/settings only
+  Decisions:  2 open (/decide)
+    D7  Which colour for the badge?
+    D8  Which name for the tool?
+  Assumptions: 1 high unanswered, 2 unverified (/assume)
+    A2  Auth stays on Clerk
+```
+
+- A missing field reads `not set`. Show at most three decisions and two assumptions, then `+N more`.
+- Keep every line short enough for one screen row. Never pad the screen to fill it.
+
+## 3. Fill the gaps, only with the user's say-so
+
+If the goal, acceptance or scope is `not set`, propose one line for each from what the user asked
+for, then **ask**: "Save this to `.vibepromptrig/session.md`?" Write the file only after a yes.
+A no leaves everything unwritten and the session carries on. Answers to open decisions and
+assumptions go through `/decide` and `/assume`, not through this skill.
+
+```text
+Goal: <one sentence>
+Acceptance: <how anyone can tell it is done>
+Scope: <what may change, and what must not>
+```
+
+Starting a new task: show the old goal, ask whether to replace it, and change nothing until the
+answer is yes.

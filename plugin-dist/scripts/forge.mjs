@@ -33,7 +33,7 @@ const KNOWN = {
   cost: 'cost', workflows: 'workflows', scaffold: 'scaffold', onboard: 'onboard', sync: 'sync',
   sanitize: 'sanitize', audit: 'audit', release: 'release', plan: 'plan', ship: 'ship',
   harvest: 'harvest', mcp: 'mcp', adopt: 'adopt', 'legacy-rules': 'legacy-rules',
-  state: 'state', dispatch: 'dispatch',
+  state: 'state', dispatch: 'dispatch', decide: 'decide', board: 'board',
 };
 
 const argv = process.argv.slice(2);
@@ -60,6 +60,8 @@ function showHelp() {
   '                           Coordination task queue in STATE.json (coord-state/1).',
   '  dispatch run|status|stop|pause|resume|confirm-auth --root <dir> [--execute]',
   '                           Plan claude/codex work for ready tasks (dry run; --execute is disabled).',
+    '  decide list|apply           Decision queue: open cards, answers, standing preferences.',
+    '  board [--write|--json|--check]  One board: milestones, Now/Next/Later, decisions, start prompts.',
   '  config list|get|set         Manage tunable config fields.',
     '  doctor               Factory health check.',
     '  cost                 [Planned v0.2] Cross-project token burn report.',

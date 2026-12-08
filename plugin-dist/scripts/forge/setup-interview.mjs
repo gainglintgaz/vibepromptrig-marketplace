@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Read-only setup interview: shared questions, answer normalization and consent cards.
 // No project writes, network calls, connector startup or installation.
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readProjectJson, checkSetupProjectJson, ProjectJsonError } from './project-json.mjs';
@@ -208,7 +208,12 @@ export function main(args, cwd = process.cwd()) {
   throw new Error('Use questions, proposal <catalog-id>, or answers --goal <what-you-want-to-make> --framework <yes|no|unsure> --domain <purpose> --sharing <choice> --help <comma-separated choices> --sensitive <yes|no|unsure>.');
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Compare real paths: a launch through a symlinked or junctioned folder must still run the CLI.
+function isMainModule() {
+  try { return !!process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+
+if (isMainModule()) {
   try { process.stdout.write(main(process.argv.slice(2))); }
   catch (error) { process.stderr.write('Setup could not prepare this answer: ' + error.message + '\n'); process.exitCode = 1; }
 }

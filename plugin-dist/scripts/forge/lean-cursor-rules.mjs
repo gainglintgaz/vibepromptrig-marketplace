@@ -2,8 +2,8 @@
 // lean-cursor-rules.mjs -- demote bloated alwaysApply .mdc rules to Agent-Requested mode.
 // Replaces the 5 essential rules with lean templates when available. cursor-forge-adopt.md C3.
 
-import { existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { existsSync, readFileSync, writeFileSync, readdirSync, realpathSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { ESSENTIAL_RULES } from './target-cursor.mjs';
@@ -60,4 +60,9 @@ function main() {
   process.stdout.write(`lean-cursor-rules: ${lean} essential (lean), ${demoted} demoted to Agent-Requested\n`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+// Compare real paths: a launch through a symlinked or junctioned folder must still run the CLI.
+function isMainModule() {
+  try { return !!process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+
+if (isMainModule()) main();

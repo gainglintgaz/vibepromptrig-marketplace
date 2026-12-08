@@ -1,0 +1,16 @@
+{
+  "name": "vibepromptrig",
+  "owner": {
+    "name": "gainglintgaz"
+  },
+  "metadata": {
+    "description": "VibePromptRig Lite for Cursor: planning, review and diagnosis skills and specialist agents as plain Markdown."
+  },
+  "plugins": [
+    {
+      "name": "vibepromptrig-lite",
+      "source": "plugin-editions/cursor",
+      "description": "Planning, review and diagnosis skills and 14 specialist agents for AI-assisted coding, as plain Markdown. No hooks, scripts or servers."
+    }
+  ]
+}

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Native Claude Markdown only. No model calls, executable draft helpers or installation claims.
-import { readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { readdirSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { TextDecoder } from 'node:util';
 import { readCheckup, inspectProject } from './checkup.mjs';
 import { parseProjectJson } from './project-json.mjs';
@@ -186,7 +186,12 @@ export function main(args, root = process.cwd(), input) {
   if (action === 'undo' && rest.length === 3 && rest[2] === '--approved') return JSON.stringify(undoChange(root, rest[0], rest[1], true), null, 2) + '\n';
   fail('Use draft (default) with one authoring request on stdin, save <review-hash> --approved with its exact proposal on stdin, or undo <backup> <undo-hash> --approved');
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// Compare real paths: a launch through a symlinked or junctioned folder must still run the CLI.
+function isMainModule() {
+  try { return !!process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+
+if (isMainModule()) {
   try {
     const chunks = []; let size = 0;
     if (!process.stdin.isTTY && !['undo'].includes(process.argv[2])) for await (const chunk of process.stdin) { size += chunk.length; if (size > LIMIT * 4) fail('Reviewed request is too large'); chunks.push(chunk); }

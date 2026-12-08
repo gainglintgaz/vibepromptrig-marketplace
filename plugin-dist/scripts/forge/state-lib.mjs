@@ -34,7 +34,12 @@ export const LEASE_MAX_MIN = 240;
 export const PACK_BUDGET_BYTES = 32 * 1024; // Codex reads only the first 32 KiB of a file
 
 const here = dirname(fileURLToPath(import.meta.url));
-const SETTABLE = new Set(['title', 'note', 'acceptance', 'priority', 'timeboxMin', 'needsEnv']);
+const SETTABLE = new Set(['title', 'note', 'acceptance', 'priority', 'timeboxMin', 'needsEnv', 'type', 'due', 'horizon', 'milestone']);
+// Board fields (plan 5.3.0 S4). All optional and additive: older STATE.json files stay valid.
+const BOARD_SETTABLE = ['type', 'due', 'horizon', 'milestone'];
+export const TASK_TYPES = Object.freeze(['build', 'review', 'research', 'docs', 'release', 'decision', 'owner', 'probe']);
+export const HORIZONS = Object.freeze(['now', 'next', 'later']);
+export const isRealDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
 const SECRET_PATTERNS = [
   /sbp_[A-Za-z0-9]{20,}/, /sk-ant-[A-Za-z0-9_-]{10,}/, /sk-proj-[A-Za-z0-9_-]{10,}/, /\bsk-[A-Za-z0-9]{32,}/,
   /AKIA[A-Z0-9]{16}/, /eyJhbGciOiJ[A-Za-z0-9_-]{10,}/, /gh[pousr]_[A-Za-z0-9]{30,}/, /xox[baprs]-[A-Za-z0-9-]{10,}/,
@@ -134,6 +139,16 @@ function insideGlob(p, g) {
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 export function pathOwnedBy(file, globs) { return (globs || []).some((g) => globToRegex(g).test(String(file).replace(/\\/g, '/'))); }
 
+// The first problem with a task's board fields, or null. A milestone reference is checked only when
+// the set of known milestones is given.
+export function boardFieldProblem({ type, due, horizon, milestone }, milestoneIds = null) {
+  if (type !== undefined && type !== null && !TASK_TYPES.includes(type)) return `type ${type} not in ${TASK_TYPES.join('|')}`;
+  if (due !== undefined && due !== null && !isRealDate(due)) return `due must be a real YYYY-MM-DD date (got ${due})`;
+  if (horizon !== undefined && horizon !== null && !HORIZONS.includes(horizon)) return `horizon ${horizon} not in ${HORIZONS.join('|')}`;
+  if (milestone !== undefined && milestone !== null && milestoneIds && !milestoneIds.has(milestone)) return `unknown milestone ${milestone}`;
+  return null;
+}
+
 // ---------------------------------------------------------------------------- read / validate
 export function statePath(root) { return join(root, 'STATE.json'); }
 
@@ -162,6 +177,16 @@ export function validateState(state, { now = Date.now() } = {}) {
   if (!Array.isArray(state.tasks)) errors.push('tasks must be an array');
   if (state.lanes !== undefined && (typeof state.lanes !== 'object' || state.lanes === null || Array.isArray(state.lanes))) errors.push('lanes must be an object');
   const ids = new Set();
+  const milestoneIds = new Set();
+  if (state.milestones !== undefined && !Array.isArray(state.milestones)) errors.push('milestones must be an array');
+  for (const m of Array.isArray(state.milestones) ? state.milestones : []) {
+    const label = `milestone ${m?.id ?? '(no id)'}`;
+    if (!m?.id || !TASK_ID.test(String(m.id))) { errors.push(`${label}: id must match ${TASK_ID}`); continue; }
+    if (milestoneIds.has(m.id)) errors.push(`${label}: duplicate id`);
+    milestoneIds.add(m.id);
+    if (typeof m.title !== 'string' || !m.title) errors.push(`${label}: title required`);
+    if (!isRealDate(m.due)) errors.push(`${label}: due must be a real YYYY-MM-DD date`);
+  }
   for (const t of state.tasks || []) {
     const label = `task ${t?.id ?? '(no id)'}`;
     if (!t?.id || typeof t.id !== 'string') { errors.push(`${label}: id required`); continue; }
@@ -178,6 +203,8 @@ export function validateState(state, { now = Date.now() } = {}) {
     for (const p of t.paths || []) if (isEnvPath(p)) errors.push(`${label}: owned path ${p} is an env file`);
     if (t.evidence) for (const k of Object.keys(t.evidence)) if (!EVIDENCE_SLOTS.includes(k)) errors.push(`${label}: unknown evidence slot ${k}`);
     for (const a of t.workerActions || []) if (NEVER_GRANTABLE.includes(a)) errors.push(`${label}: workerActions contains never-grantable ${a}`);
+    const bad = boardFieldProblem(t, milestoneIds);
+    if (bad) errors.push(`${label}: ${bad}`);
   }
   for (const t of state.tasks || []) for (const d of t?.dependsOn || []) if (!ids.has(d)) warnings.push(`task ${t.id}: depends on unknown task ${d}`);
   if (containsSecret(state)) errors.push('STATE.json contains a secret-shaped value');
@@ -293,7 +320,7 @@ export function setLane(root, { lane, owner, paths, approvedBy, ...opts }) {
 }
 
 export function addTask(root, spec) {
-  const { id, title, owner, lane, paths = [], dependsOn = [], acceptance = '', requires = [], workerActions = [], timeboxMin, priority = 100, ...opts } = spec;
+  const { id, title, owner, lane, paths = [], dependsOn = [], acceptance = '', requires = [], workerActions = [], timeboxMin, priority = 100, type, due, horizon, milestone, ...opts } = spec;
   if (!id || !title || !owner || !lane) fail('USAGE', 'add needs --id --title --owner --lane');
   if (!TASK_ID.test(String(id))) fail('BAD_ID', `task id ${id} must match ${TASK_ID} (it becomes a file name)`);
   for (const p of paths) if (!safeRelPath(p)) fail('UNSAFE_PATH', `owned path ${p} must be repository-relative with no '..'`);
@@ -302,8 +329,12 @@ export function addTask(root, spec) {
   for (const s of requires) if (!EVIDENCE_SLOTS.includes(s)) fail('BAD_SLOT', `unknown evidence slot ${s}; one of ${EVIDENCE_SLOTS.join(', ')}`);
   for (const a of workerActions) if (NEVER_GRANTABLE.includes(a)) fail('CEILING', `${a} can never be granted to a worker`);
   if (timeboxMin !== undefined && timeboxMin !== null && validTimebox(timeboxMin) === null) fail('BAD_TIMEBOX', `timeboxMin must be 1..${LEASE_MAX_MIN} minutes (got ${timeboxMin})`);
+  const badField = boardFieldProblem({ type, due, horizon });
+  if (badField) fail('BAD_BOARD_FIELD', badField);
   return mutate(root, opts, (state) => {
     if (state.tasks.some((t) => t.id === id)) fail('DUPLICATE', `task ${id} already exists`);
+    const badMilestone = boardFieldProblem({ milestone }, new Set((state.milestones || []).map((m) => m.id)));
+    if (badMilestone) fail('BAD_BOARD_FIELD', badMilestone);
     const l = state.lanes?.[lane];
     if (!l) fail('NO_LANE', `lane ${lane} is not defined; ownership must be recorded first with \`forge state lane\``);
     if (l.owner !== owner) fail('WRONG_OWNER', `lane ${lane} is owned by ${l.owner}, not ${owner}`);
@@ -313,7 +344,9 @@ export function addTask(root, spec) {
     for (const d of dependsOn) if (!state.tasks.some((t) => t.id === d)) fail('NO_DEP', `dependency ${d} does not exist`);
     const task = {
       id, title, owner, lane, stage: 'queued', priority, dependsOn, paths, acceptance,
-      requires, workerActions, ...(timeboxMin !== undefined && timeboxMin !== null ? { timeboxMin: validTimebox(timeboxMin) } : {}),
+      requires, workerActions,
+      ...(type ? { type } : {}), ...(due ? { due } : {}), ...(horizon ? { horizon } : {}), ...(milestone ? { milestone } : {}),
+      ...(timeboxMin !== undefined && timeboxMin !== null ? { timeboxMin: validTimebox(timeboxMin) } : {}),
       evidence: emptyEvidence(), lease: null, receipt: null, note: '', updatedAt: nowIso(opts),
     };
     if (depsDone(state, task)) task.stage = 'ready';
@@ -325,14 +358,45 @@ export function addTask(root, spec) {
 export function setField(root, { task: id, field, value, ...opts }) {
   if (field === 'stage') fail('STAGE_FORBIDDEN', '`set` cannot change stage; use lease, receipt, block, accept or park (F4)');
   if (!SETTABLE.has(field)) fail('FIELD_FORBIDDEN', `field ${field} is not settable; settable: ${[...SETTABLE].join(', ')}`);
-  rejectSecret(field, value);
+  if (value !== '' && value !== null) rejectSecret(field, value);
   if (field === 'timeboxMin' && validTimebox(value) === null) fail('BAD_TIMEBOX', `timeboxMin must be 1..${LEASE_MAX_MIN} minutes (got ${value})`);
   if (field === 'priority' && !Number.isFinite(Number(value))) fail('BAD_PRIORITY', `priority must be a number (got ${value})`);
+  const clearing = BOARD_SETTABLE.includes(field) && (value === '' || value === null);
+  if (!clearing && ['type', 'due', 'horizon'].includes(field)) { const bad = boardFieldProblem({ [field]: value }); if (bad) fail('BAD_BOARD_FIELD', bad); }
   return mutate(root, opts, (state) => {
+    if (clearing) { const t = findTask(state, id); Reflect.deleteProperty(t, field); t.updatedAt = nowIso(opts); return { kind: 'set', data: { task: id, field, by: 'manual', cleared: true } }; }
+    if (field === 'milestone') { const bad = boardFieldProblem({ milestone: value }, new Set((state.milestones || []).map((m) => m.id))); if (bad) fail('BAD_BOARD_FIELD', bad); }
     const t = findTask(state, id);
     t[field] = field === 'priority' || field === 'timeboxMin' ? Number(value) : value;
     t.updatedAt = nowIso(opts);
     return { kind: 'set', data: { task: id, field, by: 'manual' } };
+  });
+}
+
+// Mark an owner action done: it moves from ownerActions to doneOwnerActions with the day it was done.
+export function completeOwnerAction(root, { id, ...opts }) {
+  return mutate(root, opts, (state) => {
+    const open = Array.isArray(state.ownerActions) ? state.ownerActions : [];
+    const at = open.findIndex((a) => a?.id === id);
+    if (at < 0) fail('NO_OWNER_ACTION', `no open owner action ${id}`);
+    const [action] = open.splice(at, 1);
+    state.ownerActions = open;
+    state.doneOwnerActions = [...(Array.isArray(state.doneOwnerActions) ? state.doneOwnerActions : []), { id: action.id, text: action.text, done: nowIso(opts).slice(0, 10) }];
+    return { kind: 'owner-done', data: { ownerAction: id, by: 'manual' } };
+  });
+}
+
+// Define or update a milestone (id, title, due date). Milestones are plain data: a task points at one by id.
+export function setMilestone(root, { id, title, due, ...opts }) {
+  if (!id || !TASK_ID.test(String(id))) fail('BAD_ID', `milestone id ${id} must match ${TASK_ID}`);
+  if (typeof title !== 'string' || !title.trim()) fail('USAGE', 'milestone needs a title');
+  if (!isRealDate(due)) fail('BAD_BOARD_FIELD', `milestone due must be a real YYYY-MM-DD date (got ${due})`);
+  rejectSecret('milestone', { id, title });
+  return mutate(root, opts, (state) => {
+    state.milestones = Array.isArray(state.milestones) ? state.milestones : [];
+    const known = state.milestones.find((m) => m.id === id);
+    if (known) Object.assign(known, { title, due }); else state.milestones.push({ id, title, due });
+    return { kind: 'milestone', data: { milestone: id, by: 'manual' } };
   });
 }
 

@@ -3,8 +3,8 @@
 // Targets: claude (.claude/*), cursor (.cursor/* + AGENTS.md), auto, both.
 // ESM, LF, UTF-8 no BOM. Node >= 18.
 
-import { existsSync, readFileSync, mkdirSync, writeFileSync, readdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { existsSync, readFileSync, mkdirSync, writeFileSync, readdirSync, realpathSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { readProjectJson } from './project-json.mjs';
@@ -256,7 +256,12 @@ function main() {
     + '  Next: forge adopt --apply --target cursor --essential  (lean seed)\n\n');
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// Compare real paths: a launch through a symlinked or junctioned folder must still run the CLI.
+function isMainModule() {
+  try { return !!process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+
+if (isMainModule()) {
   try { main(); }
   catch (error) { process.stderr.write(error.message + '\n'); process.exitCode = 1; }
 }

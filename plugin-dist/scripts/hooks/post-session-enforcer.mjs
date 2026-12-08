@@ -12,6 +12,8 @@
 //   - VERSION bumps ONLY when newEntries.length > 0. A 2nd Stop with no new commits -> newEntries
 //     empty -> no changelog write, no version bump. SESSION_DEBRIEF.md is overwritten (not appended).
 //
+// Opted-in projects also get BOARD.md refreshed from STATE.json (automatic next, plan 5.3.0 S5): no model call.
+//
 // Dependency-free, node:path throughout, Node>=18.
 
 import { existsSync, readFileSync, writeFileSync, statSync } from 'node:fs';
@@ -25,6 +27,14 @@ const HOOK = 'post-session-enforcer';
 const here = dirname(fileURLToPath(import.meta.url));
 const { factoryRoot, defer } = resolveFactoryRoot(here);
 if (defer) process.exit(0); // plugin copy in a factory session -> repo-local copy does the work
+// Automatic next: refresh BOARD.md from STATE.json and the decision queue. No model call, no network.
+// Under its own opt-in (board:true or an existing BOARD.md), not session_notes, so it runs before the notes gate. Only where the project opted in (see boardOptIn in scripts/forge/board.mjs); never blocks the hook.
+// It runs as its own short process so this hook keeps a small footprint, with a time limit.
+try {
+  const board = join(here, '..', 'forge', 'board.mjs');
+  if (existsSync(board) && existsSync(join(process.cwd(), 'STATE.json'))) spawnSync(process.execPath, [board, '--refresh', '--root', process.cwd()], { stdio: 'ignore', timeout: 5000, windowsHide: true });
+} catch { /* fail-open: a missing or broken board code path never stops the debrief */ }
+
 // Installed plugin copies write SESSION_DEBRIEF/CHANGELOG/VERSION only with the project's consent.
 if (!projectWritesAllowed(here, process.cwd())) finishHook(factoryRoot, HOOK, 0);
 

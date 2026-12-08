@@ -17,12 +17,16 @@
 > **To add a skill:** create `.claude/skills/<name>/SKILL.md` AND add a `- \`<name>\`` line here.
 > **To remove a skill:** delete both. Keep this list and the directory in lockstep.
 
-## Installed factory skills (19)
+## Installed factory skills (24)
 
 - `architect-probe` — 6-persona pre-build probing protocol (runnable Senior Council)
+- `assume` — short verified-or-assumed table before a build; one batched question for unverified high-impact lines; re-plans only what a correction affects
+- `board` — one board of what is open: milestones with due dates, Now/Next/Later, decisions waiting, a paste-ready start prompt per item
+- `start` — one-screen session start: goal, acceptance, scope, open decisions and assumptions; saves the goal only after you agree
 - `case-study-generate` — drafts a project case study from git log + signals + outcomes
 - `checkup` — read-only goal-aware evidence check with one optional reviewed findings record
 - `cross-pollinate` — finds bug-classes / golden-paths shared across 2+ projects
+- `decide` — one queue of decision cards with norms, recommendations and defaults; records answers and standing preferences
 - `gear` — advises which model + effort fits a task, per gear-shift.md + model-router.json (read-only, never switches the seat itself)
 - `half-baked-scan` — stuck-project detector via signal density + sprint staleness
 - `handoff` — reviewed local session context; transfers no execution permission
@@ -32,6 +36,7 @@
 - `preempt-project` — pre-injects project-specific lessons at scaffold/onboard time
 - `project-goal` — conversational goal intake for software and non-software projects; reviewed local summary only
 - `project-author` — draft one project-specific native skill, agent or instruction section for review
+- `relay` — hand a task to another tool or answer one through the file mailbox in .vibepromptrig/relay/; a result counts only with a commit and check output
 - `refresh-context` — propose source-linked minimal instruction changes and preserve customized text
 - `resume` — recheck saved session context against current files and goal without executing work
 - `rule-decay-scan` — quarterly rule-rot detector (uncited / stale rules)

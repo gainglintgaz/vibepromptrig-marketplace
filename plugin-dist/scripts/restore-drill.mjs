@@ -24,7 +24,7 @@
 // Exit codes: 0 = drill passed (or dry-run / nothing-to-do), non-zero = failure.
 
 import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { join, dirname, basename } from 'node:path';
+import { join, dirname, basename, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
@@ -33,6 +33,7 @@ import process from 'node:process';
 
 import { appendJsonl, utcStamp } from './hooks/hook-lib.mjs';
 import { artifactSetDigest, canonicalArtifactSet, parseAndVerifyStorageManifest, sha256Buffer } from './custody-storage.mjs';
+import { libpqChildEnv } from './pg-conn-env.mjs';
 
 const JOB = 'restore-drill';
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -236,12 +237,31 @@ console.log('        staging: <redacted; resolved from configured environment va
 console.log(`        max age: ${maxAgeDays} days`);
 console.log(`        restore contract: ${restoreContract.path} (${restoreContract.status})`);
 
+const TOOL_TIMEOUT_MS = (() => {
+  const n = Number(process.env.VF_BACKUP_TOOL_TIMEOUT_MS);
+  return Number.isFinite(n) && n > 0 ? n : 10 * 60_000;
+})();
+// Same rclone limits as the nightly runner: bounded connect/idle time + retries, never prompt.
+const RCLONE_SAFE_FLAGS = ['--contimeout', '30s', '--timeout', '120s', '--low-level-retries', '3', '--retries', '2', '--ask-password=false'];
+
+function runRclone(rcloneArgs, opts) {
+  return run(rclonePath, [...rcloneArgs, ...RCLONE_SAFE_FLAGS], opts);
+}
+
 // ---- Helper: run an external tool, return {ok, code, stdout, stderr}. ----
 function run(cmd, args, opts = {}) {
   const isWindowsWrapper = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
   const command = isWindowsWrapper ? process.env.ComSpec || 'cmd.exe' : cmd;
   const commandArgs = isWindowsWrapper ? ['/c', cmd, ...args] : args;
-  const r = spawnSync(command, commandArgs, { encoding: 'utf8', windowsHide: true, shell: false, ...opts });
+  // Bounded + stdin closed (fail-fast hardening, 2026-11-27): a stalled provider/age/psql call can
+  // no longer block the drill forever or wait on an interactive prompt. spawnSync's timeout kills
+  // the direct child only; the drill is operator-attended, unlike the unattended nightly runner.
+  const r = spawnSync(command, commandArgs, {
+    encoding: 'utf8', windowsHide: true, shell: false,
+    timeout: TOOL_TIMEOUT_MS, killSignal: 'SIGKILL',
+    ...(opts.input === undefined ? { stdio: ['ignore', 'pipe', 'pipe'] } : {}),
+    ...opts,
+  });
   if (r.error) {
     return { ok: false, code: -1, stdout: '', stderr: String(r.error.message || r.error), spawnError: true };
   }
@@ -249,9 +269,12 @@ function run(cmd, args, opts = {}) {
 }
 
 function runPsql(args) {
-  // libpq accepts a connection string via PGDATABASE. Keeping it in the child environment means
-  // process listings, test spies, command previews, and failure logs never expose the database URL.
-  const childEnv = { ...process.env, PGDATABASE: stagingUri };
+  // libpq does NOT expand a URI placed in PGDATABASE (it would silently target localhost), so the
+  // URI is split into discrete PG* env vars. Keeping it in the child environment means process
+  // listings, test spies, command previews, and failure logs never expose the database URL.
+  let childEnv;
+  try { childEnv = libpqChildEnv(stagingUri, process.env); }
+  catch (e) { fail(`staging connection URI is unusable: ${e.message}`); }
   delete childEnv[stagingUriEnv];
   delete childEnv[sourceUriEnv];
   return run(psqlPath, args, { env: childEnv });
@@ -384,6 +407,7 @@ function createStorageRequest(staging, stagingKey) {
         ...init,
         redirect: 'error',
         headers: { apikey: stagingKey, Authorization: `Bearer ${stagingKey}`, ...(init.headers || {}) },
+        signal: AbortSignal.timeout(TOOL_TIMEOUT_MS),
       });
     } catch {
       throw new Error(`Storage ${action} request failed`);
@@ -446,7 +470,7 @@ async function restoreVerifiedStorage(storageVerification, stagingStorage) {
   }
   for (const { entry, artifact } of storageVerification.checked) {
     const metadata = canonicalObjectMetadata(entry);
-    const decrypted = run(agePath, ['--decrypt', '--identity', ageIdentity, artifact.path], { encoding: 'buffer' });
+    const decrypted = run(agePath, ['--decrypt', ...ageIdentityArgs, artifact.path], { encoding: 'buffer' });
     if (!decrypted.ok || !Buffer.isBuffer(decrypted.stdout) || decrypted.stdout.length !== Number(entry.bytes)
       || sha256Buffer(decrypted.stdout) !== String(entry.sha256).toLowerCase()) {
       throw new Error('Storage byte checksum changed after preflight');
@@ -497,8 +521,8 @@ function readAndValidateRemoteEvidence(artifact) {
   const receiptName = receiptNameForArtifact(artifact.name);
   if (!receiptName) fail('selected ciphertext has no deterministic R2 receipt name');
 
-  const receiptRead = run(rclonePath, ['cat', `${remote}:${remotePath}/${receiptName}`]);
-  const sidecarRead = run(rclonePath, ['cat', `${remote}:${remotePath}/${sidecarName}`]);
+  const receiptRead = runRclone(['cat', `${remote}:${remotePath}/${receiptName}`]);
+  const sidecarRead = runRclone(['cat', `${remote}:${remotePath}/${sidecarName}`]);
   if (!receiptRead.ok || !sidecarRead.ok) {
     fail('newest ciphertext is orphaned: matching R2 receipt and sidecar read-back are required');
   }
@@ -540,7 +564,7 @@ function readAndValidateRemoteEvidence(artifact) {
       fail('custody receipt contains an invalid artifact set');
     }
     names.add(itemName);
-    const remoteSidecar = run(rclonePath, ['cat', `${remote}:${remotePath}/${itemName}.sha256`]);
+    const remoteSidecar = runRclone(['cat', `${remote}:${remotePath}/${itemName}.sha256`]);
     if (!remoteSidecar.ok || parseSidecar(remoteSidecar.stdout, itemName) !== itemHash) {
       fail('custody receipt artifact sidecar is missing or mismatched');
     }
@@ -581,7 +605,7 @@ function readAndValidateRemoteEvidence(artifact) {
     if (!providerRemote || !providerPath || provider.kind !== 'rclone') fail('required custody provider is not configured');
     const peerName = receiptName.replace(/-r2\.custody-receipt\.json$/, `-${provider.name}.custody-receipt.json`);
     if (peerName === receiptName) fail('required custody provider receipt name is invalid');
-    const peerRead = run(rclonePath, ['cat', `${providerRemote}:${providerPath}/${peerName}`]);
+    const peerRead = runRclone(['cat', `${providerRemote}:${providerPath}/${peerName}`]);
     let peer;
     try { peer = peerRead.ok ? JSON.parse(peerRead.stdout) : null; } catch { peer = null; }
     const peerBinding = peer ? JSON.stringify({
@@ -604,7 +628,7 @@ function readAndValidateRemoteEvidence(artifact) {
 
 // ---- STEP 1: list recent backups via rclone. ----
 console.log('[STEP 1] Listing recent backups via rclone...');
-const ls = run(rclonePath, ['lsl', `${remote}:${remotePath}`]);
+const ls = runRclone(['lsl', `${remote}:${remotePath}`]);
 if (ls.spawnError) {
   fail('rclone failed to launch while listing custody evidence (external detail redacted)');
 }
@@ -685,7 +709,7 @@ console.log('[STEP 2] Pulling complete encrypted artifact set + validating every
 const localArtifacts = [];
 for (const artifact of remoteEvidence.artifacts) {
   const localPath = join(workDir, artifact.name);
-  const cp = run(rclonePath, ['copy', `${remote}:${remotePath}/${artifact.name}`, workDir]);
+  const cp = runRclone(['copy', `${remote}:${remotePath}/${artifact.name}`, workDir]);
   if (cp.spawnError || !cp.ok || !existsSync(localPath)) {
     cleanup(...localArtifacts.map((item) => item.path));
     fail('rclone failed to copy a receipt-bound ciphertext artifact');
@@ -701,7 +725,14 @@ for (const artifact of remoteEvidence.artifacts) {
 console.log('[STEP 3] Decrypting local age ciphertext + decompressing...');
 const sqlFile = localDump.replace(/\.gz$/, '');
 const ageIdentityEnv = String(t.age_identity_env || '');
-const ageIdentity = ageIdentityEnv ? process.env[ageIdentityEnv] : '';
+// The identity env may list several identity files separated by the platform path delimiter
+// (';' on Windows, ':' elsewhere). During a key rotation -- e.g. classic X25519 -> post-quantum,
+// which age refuses to mix as recipients -- older backups need the retired key and newer ones the
+// new key, so every listed file is passed and age uses whichever one matches the file's header.
+const ageIdentityFiles = (ageIdentityEnv ? String(process.env[ageIdentityEnv] || '') : '')
+  .split(delimiter).map((item) => item.trim()).filter(Boolean);
+const ageIdentityArgs = ageIdentityFiles.flatMap((file) => ['--identity', file]);
+const ageIdentity = ageIdentityFiles.length > 0;
 if (!ageIdentity) {
   cleanup(localCiphertext);
   fail(`age identity env ${ageIdentityEnv || '<missing>'} is not set`);
@@ -714,7 +745,7 @@ if (remoteEvidence.storageManifest) {
   // identifier is written to reports, metrics, or provider-visible filenames.
   const manifestLocal = localArtifacts.find((item) => item.name === remoteEvidence.storageManifest.name);
   if (!manifestLocal) fail('Storage manifest ciphertext is missing after preflight');
-  const manifestDecrypt = run(agePath, ['--decrypt', '--identity', ageIdentity, manifestLocal.path], { encoding: 'buffer' });
+  const manifestDecrypt = run(agePath, ['--decrypt', ...ageIdentityArgs, manifestLocal.path], { encoding: 'buffer' });
   if (!manifestDecrypt.ok || !Buffer.isBuffer(manifestDecrypt.stdout)) {
     cleanup(...localArtifacts.map((item) => item.path));
     fail('Storage manifest decrypt failed');
@@ -722,7 +753,7 @@ if (remoteEvidence.storageManifest) {
   try {
     storageVerification = parseAndVerifyStorageManifest(manifestDecrypt.stdout, localArtifacts.filter((item) => item.kind === 'storage-object'));
     for (const { entry, artifact } of storageVerification.checked) {
-      const decrypted = run(agePath, ['--decrypt', '--identity', ageIdentity, artifact.path], { encoding: 'buffer' });
+      const decrypted = run(agePath, ['--decrypt', ...ageIdentityArgs, artifact.path], { encoding: 'buffer' });
       if (!decrypted.ok || !Buffer.isBuffer(decrypted.stdout) || decrypted.stdout.length !== Number(entry.bytes)
         || sha256Buffer(decrypted.stdout) !== String(entry.sha256).toLowerCase()) {
         throw new Error('Storage byte checksum mismatch');
@@ -740,7 +771,7 @@ if (remoteEvidence.storageManifest) {
   }
   console.log(`        Storage preflight verified ${remoteEvidence.storageArtifacts.length} opaque ciphertext object(s); mode aggregates remain redacted`);
 }
-const decrypt = run(agePath, ['--decrypt', '--identity', ageIdentity, '--output', localDump, localCiphertext]);
+const decrypt = run(agePath, ['--decrypt', ...ageIdentityArgs, '--output', localDump, localCiphertext]);
 if (!decrypt.ok || !existsSync(localDump)) {
   cleanup(localCiphertext, localDump);
   fail('age decrypt failed');

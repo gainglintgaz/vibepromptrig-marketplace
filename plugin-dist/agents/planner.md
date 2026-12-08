@@ -68,6 +68,26 @@ Risk follows semantics, not file count. A project's own stricter rule, if it has
 When the class is genuinely unclear, choose the higher one and say why. Never produce duplicate
 discovery artifacts for the same change.
 
+## Step 1b — assumption gate (light, for W0 and W1)
+
+Before writing a W0 or W1 kickoff, run the `assume` skill's gate. W2/W3 already stop for owner
+approval; put the same table in their spec.
+
+1. Check cheaply first. A line is `VERIFIED` only with evidence you read in this run.
+2. Write a short plain-word table, one line each, and a `needs:` list per scope step:
+   `A2  ASSUMED   Sign-in stays on Clerk   if wrong: HIGH (rework sign-in)   check: read the auth config   -> question`
+   `S1  Protect the settings page   needs: A2`
+   HIGH = the result changes, or it touches money, production, deletion, publishing, security or
+   personal data. If unsure, HIGH.
+3. Unverified + HIGH: return the table and **one batched question** that ends with "Reply `A2 yes`,
+   `A2 no`, or `A2: <what is true>`", and do not hand dependent steps to the Coder.
+4. Unverified + low: mark `-> proceeding`, state the default in the kickoff and carry on.
+5. On a "no" or a correction, re-plan only the steps that needed that line (and steps built on
+   them), then update the line.
+
+Put the table in the kickoff. Also save it as `.vibepromptrig/assumptions.md` when the project
+already keeps that file or the owner agreed to it, so unverified lines reach the completion receipt.
+
 ## Step 2 — the kickoff (the deliverable)
 
 Write `docs/specs/<slug>/kickoff.md`. Keep it tight — it's a contract, not an essay:
@@ -77,6 +97,7 @@ Write `docs/specs/<slug>/kickoff.md`. Keep it tight — it's a contract, not an 
 > Branch <name>. Guardrails: <project's load-bearing ones, named explicitly>.
 
 ## What + why (2-4 sentences, name the real-world failure it fixes)
+## Assumptions — the Step 1b table (verified and assumed lines, step dependencies, answers)
 ## Reuse (don't rebuild) — exact paths:lines of helpers/types to reuse
 ## Scope — numbered steps, ONE commit each, additive-first
 ## Guardrails — the specific invariants (no fabrication, sparse-data gate, mode isolation,

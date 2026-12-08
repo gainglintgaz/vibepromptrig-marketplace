@@ -2,7 +2,7 @@
 
 Reusable planning, review and diagnosis workflows for AI-assisted development, as plain Markdown. This is the Claude plugin directory edition of VibePromptRig. It contains skills and specialist agents only. It runs no hooks, no scripts and no programs, pre-approves no tools, makes no network calls of its own, and reads no credentials.
 
-This README describes VibePromptRig Lite 5.2.5.
+This README describes VibePromptRig Lite 5.3.0.
 
 ## Start here
 
@@ -25,18 +25,23 @@ From the Claude plugin directory, choose VibePromptRig Lite. From the maintainer
 Skills (run as `/vibepromptrig-lite:<skill>`):
 
 - `architect-probe`: Stress-test a risky or unclear change before you build it.
+- `assume`: Before building, see a short table of what was checked and what is only assumed.
+- `board`: See everything open on one board: milestones with due dates, Now, Next and Later, the decisions waiting for you, and a ready-to-paste start prompt for each item.
 - `case-study-generate`: Draft a project case study from git history, closed bug fixes and project notes.
 - `cross-pollinate`: Find bug types and proven patterns that show up in two or more of your projects, and suggest which ones deserve a shared rule.
+- `decide`: Keeps one queue of open decisions with options, the norm, a recommendation and a default.
 - `half-baked-scan`: Spot a stalled project: unfinished features, stale tasks, TODO markers and old open bugs.
 - `next`: Answers \"what is next\" after a milestone: current state, exact commands and prompts for each AI tool, decisions with a recommendation, gaps and tracker updates.
 - `preempt-project`: Before a new project starts, seed a short lessons file with the most likely mistakes, drawn from past projects and shared lessons.
 - `rule-decay-scan`: Find project rules that were never used or not edited in over six months and propose which to archive.
 - `second-look`: After a failed review or fix, write read-only prompts for two or more different AI tools to diagnose the same problem, plus a file to compare their answers.
+- `start`: See one short screen at the start of a session: goal, how you will know it is done, what is in scope, the decisions still open and the assumptions nobody checked.
 - `setup-lite`: Set up a project for AI-assisted work with five questions.
 - `status`: Print a one-screen project status from git and project files: goal, recent changes, uncommitted work, open to-dos and blockers.
 - `handoff-lite`: Write a short HANDOFF.md so another AI tool or a later session can continue: goal, what is done, decisions, what failed and the next step.
 - `resume-lite`: Pick up from HANDOFF.md: read the note, re-check the repository against it, and propose one next step.
 - `pre-ship-check`: On-demand checklist before you commit, merge or deploy: secrets, scope, tests, risky changes and a diff review.
+- `relay-lite`: Hand a task to another AI tool, or answer one, through a shared folder of files in the project.
 
 Agents (Claude Code picks them by task, or ask for one by name):
 
@@ -68,6 +73,7 @@ The full edition adds project setup, context checkups, session handoff, an opera
 - `migrate-existing-projects`: skill; runs the onboarding script
 - `project-author`: skill; runs scripts/forge/project-author.mjs
 - `project-goal`: skill; runs scripts/forge/checkup.mjs
+- `relay`: skill; runs scripts/forge/relay.mjs and scripts/forge/dispatch.mjs; relay-lite is the Markdown version
 - `refresh-context`: skill; runs scripts/forge/refresh-context.mjs
 - `resume`: skill; runs scripts/forge/session-context.mjs
 - `setup`: skill; installs rule cards and hooks through packaged scripts

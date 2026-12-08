@@ -3,7 +3,8 @@
 // P5, HH-ORCH-03 step C).
 // Justified: plain code over coord-state/1 and the dispatcher ledger; no MCP server or Skill writes this digest.
 //
-//   node scripts/coordinator.mjs --root <stateRoot> [--root <other>] [--dry-run] [--now <iso>]
+//   node scripts/coordinator.mjs --root <stateRoot> [--root <other>] [--dry-run] [--now <iso>] [--board]
+//   --board  after the pass, refresh BOARD.md (only where the project opted in; never with --dry-run)
 //
 // Per project root (STATE.json present, paused=false for writes): release expired leases (a lease
 // with a live worker PID is kept), promote queued -> ready, build missing packs into the runtime
@@ -18,12 +19,14 @@
 // BRIEF registry, the monthly connectivity file-write probe, and cockpit rows. Pass --root per project.
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as S from './forge/state-lib.mjs';
 import * as D from './forge/dispatch-lib.mjs';
 import { portfolioAtRoot } from './forge/dispatch.mjs';
+import { refreshBoard } from './forge/board.mjs';
+export { refreshBoard };
 
 const DAY = 24 * 3600_000;
 
@@ -191,10 +194,11 @@ export function renderDigest({ state, actions, running, usedToday, costToday, cf
 }
 
 export async function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = (s) => process.stderr.write(`${s}\n`), env = process.env } = {}) {
-  const roots = []; let dryRun = false; let now = Date.now(); let metricsPath = null;
+  const roots = []; let dryRun = false; let board = false; let now = Date.now(); let metricsPath = null;
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--root') roots.push(resolve(argv[++i]));
     else if (argv[i] === '--dry-run') dryRun = true;
+    else if (argv[i] === '--board') board = true;
     else if (argv[i] === '--now') now = Date.parse(argv[++i]);
     else if (argv[i] === '--metrics') metricsPath = resolve(argv[++i]);
     else { err(`unknown argument ${argv[i]}`); return 2; }
@@ -203,12 +207,17 @@ export async function main(argv, { out = (s) => process.stdout.write(`${s}\n`), 
   if (!Number.isFinite(now)) { err('--now must be an ISO timestamp'); return 2; }
   let failed = 0;
   for (const stateRoot of roots) {
-    try { const r = await coordinate({ stateRoot, dryRun, now, env, deps: { metricsPath } }); out(r.digest); }
+    try { const r = await coordinate({ stateRoot, dryRun, now, env, deps: { metricsPath } }); out(r.digest); if (board && !dryRun) { const b = refreshBoard(stateRoot); out(`Board: ${b.status} (${b.reason})`); } }
     catch (e) { failed += 1; err(`REFUSED ${stateRoot}: ${e.code || ''} ${e.message}`); }
   }
   return failed ? 1 : 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+// Compare real paths: a launch through a symlinked or junctioned folder must still run the CLI.
+function isMainModule() {
+  try { return !!process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+
+if (isMainModule()) {
   main(process.argv.slice(2)).then((code) => process.exit(code));
 }

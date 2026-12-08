@@ -15,12 +15,13 @@
 // RENDER layer never duplicates this aggregation -- it is the single source of status truth.
 
 import { stateConfigPath } from './forge/state-templates.mjs';
-import { existsSync, readFileSync, writeFileSync, openSync, readSync, closeSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { existsSync, readFileSync, writeFileSync, openSync, readSync, closeSync, realpathSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import process from 'node:process';
 import { summaryLine } from './lib/pending-summary.mjs';
+import { buildBoard } from './forge/board.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -211,8 +212,21 @@ function readMetrics(factoryRoot) {
   }
 }
 
+// One line from the board (STATE.json + decision queue), or null when the project has no STATE.json
+// or it cannot be read. Read-only; never throws into the cockpit.
+function boardLine(root) {
+  try {
+    if (!existsSync(join(root, 'STATE.json'))) return null;
+    const b = buildBoard(root);
+    const next = b.milestones.find((m) => m.percent === null || m.percent < 100);
+    const ms = next ? ` | next milestone ${next.id} due ${next.due}${next.percent === null ? '' : ` (${next.percent}%)`}` : '';
+    return `Now ${b.counts.now} | Next ${b.counts.next} | Later ${b.counts.later} | Overdue ${b.counts.overdue}${ms}`;
+  } catch { return null; }
+}
+
 // ---- The single source of status truth (what dashboard.mjs imports) ----
-// Returns the SAME object shape cockpit.ps1's -Json emits (measured / declared / generated_at_note).
+// Returns the object shape cockpit.ps1's -Json emits (measured / declared / generated_at_note) plus `board`,
+// which only this Node version adds (one line from STATE.json, or null).
 export function gatherCockpit(opts = {}) {
   const factoryRoot = opts.factoryRoot || resolveFactoryRoot([]);
 
@@ -258,6 +272,7 @@ export function gatherCockpit(opts = {}) {
       ai_anomalies: m.aiAnomalies,
     },
     declared: declared,
+    board: boardLine(opts.projectRoot || factoryRoot),
     generated_at_note: 'timestamp intentionally omitted -- pass via cron/caller to keep deterministic',
   };
 }
@@ -325,6 +340,12 @@ function renderMarkdown(snapshot, approvalsLine) {
     L('```');
   }
   L('');
+  if (snapshot.board) {
+    L('## Board (from STATE.json)');
+    L('');
+    L(`${snapshot.board} -- run \`forge board\` for the full board.`);
+    L('');
+  }
   L('## Spend (HONEST LIMITS)');
   L('');
   L('| What | Status |');
@@ -387,6 +408,11 @@ function main() {
   process.stdout.write(`[OK] Wrote PROJECT_COCKPIT.md (${snapshot.measured.total_commits} commits, doctor: ${snapshot.measured.doctor})\n`);
 }
 
+// Compare real paths: a launch through a symlinked or junctioned folder must still run the CLI.
+function isMainModule() {
+  try { return !!process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+
 // Only run the CLI when invoked directly, never when imported by dashboard.mjs.
-const invokedDirectly = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const invokedDirectly = isMainModule();
 if (invokedDirectly) main();

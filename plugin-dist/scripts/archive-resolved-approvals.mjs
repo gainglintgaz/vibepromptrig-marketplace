@@ -12,8 +12,8 @@
 //
 // Usage: node scripts/archive-resolved-approvals.mjs [--apply] [--older-than=30] [pending-path]
 
-import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { readFileSync, writeFileSync, appendFileSync, existsSync, realpathSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { parseBlocks, classifyBlock } from './lib/pending-summary.mjs';
@@ -77,4 +77,9 @@ function main() {
   process.stdout.write(`\nMoved ${archive.length} entr${archive.length === 1 ? 'y' : 'ies'} to ${archivePath}. Live file now holds ${keep.length} entries. Review the diff before committing.\n`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+// Compare real paths: a launch through a symlinked or junctioned folder must still run the CLI.
+function isMainModule() {
+  try { return !!process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+
+if (isMainModule()) main();

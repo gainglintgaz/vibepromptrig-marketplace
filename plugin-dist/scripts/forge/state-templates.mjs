@@ -1,5 +1,5 @@
 // Neutral install defaults. Live state always wins, including malformed live state.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolvePathInside } from './safe-write.mjs';
@@ -33,7 +33,12 @@ export function initializeState(factoryRoot, projectRoot) {
   }
   return added;
 }
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Compare real paths: a launch through a symlinked or junctioned folder must still run the CLI.
+function isMainModule() {
+  try { return !!process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+}
+
+if (isMainModule()) {
   if (process.argv[2] !== '--init' || !process.argv[3] || !process.argv[4]) process.exit(2);
   initializeState(process.argv[3], process.argv[4]);
 }

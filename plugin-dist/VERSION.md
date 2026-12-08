@@ -1,3 +1,3 @@
 # VibePromptRig package
 
-Current version: 5.2.5
+Current version: 5.3.0

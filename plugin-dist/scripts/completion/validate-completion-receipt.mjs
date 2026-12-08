@@ -6,6 +6,7 @@ import {lstatSync,readFileSync,realpathSync} from 'node:fs';
 import {dirname,isAbsolute,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
+import {taskMatches} from './assumption-ledger.mjs';
 import {inspectRepository,inspectRoot} from './safe-inspection.mjs';
 const invalid=()=>{throw new Error('MANIFEST_INVALID');};
 const str=v=>typeof v==='string'&&v.trim().length>0&&v.length<=4096;
@@ -28,10 +29,13 @@ export function validateReceipt(root,receiptPath,{expectedSha=null,base=null}={}
   if(inspection.state!=='CLEAN')return {valid:false,inspection,code:'INSPECTION_REFUSED'};
   try{
     root=resolve(root);const bytes=safeRead(root,receiptPath,65536),raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);if(raw.charCodeAt(0)===0xfeff)invalid();const r=JSON.parse(raw);
-    shape(r,['schema_version','scope_id','scope_description','source_commit_sha','environment','work_author_id','created_at','expires_at','acceptance_criteria','verification_records','known_gaps'],['production_verification']);
+    shape(r,['schema_version','scope_id','scope_description','source_commit_sha','environment','work_author_id','created_at','expires_at','acceptance_criteria','verification_records','known_gaps'],['production_verification','unverified_assumptions','assumption_ledger']);
     if(r.schema_version!==3||!sha(r.source_commit_sha)||r.source_commit_sha!==inspection.head||expectedSha!==null&&expectedSha!==r.source_commit_sha||!['scope_id','scope_description','work_author_id'].every(k=>str(r[k]))||!['local','ci','staging','production'].includes(r.environment))invalid();
     const created=time(r.created_at),expires=time(r.expires_at),now=Date.now();if(created>now+300000||expires<=now||expires<=created||expires-created>604800000)invalid();
     if(list(r.known_gaps,false).some(x=>!str(x)))invalid();
+    if(Object.hasOwn(r,'unverified_assumptions')){const seen=new Set();for(const a of list(r.unverified_assumptions,false)){shape(a,['id','text','impact','answer','correction','how_to_check']);if(typeof a.id!=='string'||!/^A[0-9]{1,4}$/.test(a.id)||seen.has(a.id)||!str(a.text)||!['high','low'].includes(a.impact)||!['unanswered','confirmed','denied','corrected'].includes(a.answer)||(a.answer==='corrected'?!str(a.correction):a.correction!==null)||a.how_to_check!==null&&!str(a.how_to_check))invalid();seen.add(a.id);}}
+    // The match is recomputed, so a manifest cannot claim a ledger from another task is this one.
+    if(Object.hasOwn(r,'assumption_ledger')){const l=r.assumption_ledger;if(!Object.hasOwn(r,'unverified_assumptions'))invalid();shape(l,['task','task_matched']);if(l.task!==null&&!str(l.task)||l.task_matched!==taskMatches(l.task,r.scope_id,r.scope_description))invalid();}
     const evidenceIds=new Set(),evidenceFiles=new Set(),snapshots=[];
     function evidence(id,e,unique=false){if(!str(id)||evidenceIds.has(id))invalid();evidenceIds.add(id);shape(e,['path','sha256']);if(typeof e.sha256!=='string'||!/^[a-f0-9]{64}$/.test(e.sha256))invalid();const b=safeRead(root,e.path,8*1024*1024);const st=lstatSync(join(root,e.path)),identity=String(st.dev)+':'+String(st.ino);if(digest(b)!==e.sha256||unique&&evidenceFiles.has(identity))invalid();evidenceFiles.add(identity);snapshots.push([e.path,e.sha256]);}
     for(const v of list(r.verification_records)){

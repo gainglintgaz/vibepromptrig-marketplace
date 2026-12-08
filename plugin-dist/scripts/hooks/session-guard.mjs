@@ -202,6 +202,20 @@ try {
   const haveIdentity = myIds.length > 0;
 
   if (EVENT === 'start') {
+    // S3 preflight: print only, never writes; an error here must not stop the lock logic.
+    // The lock warning below always comes first and is never shortened. While it shows, the
+    // whole start output stays within 12 lines: the preflight gets what is left, and when that is
+    // less than a useful screen (the warning takes 9 lines) it gives way to a one-line pointer.
+    const blocked = haveIdentity && lock && fresh && !owner;
+    const printPreflight = async (room) => {
+      try {
+        const { preflightLines } = await import('../lib/session-preflight.mjs');
+        const screen = preflightLines(projectDir, room);
+        if (room < 12 && screen.length && room < 5) out('[PREFLIGHT] hidden while another session holds the lock; run /start once it clears.');
+        else for (const line of screen) out(line);
+      } catch { /* optional screen */ }
+    };
+    if (!blocked) await printPreflight(12);
     if (!haveIdentity) process.exit(0);
     if (!lock || !fresh || owner) {
       const startedAt = (owner && lock && lock.started_at) ? String(lock.started_at) : null;
@@ -218,6 +232,7 @@ try {
     out(`  (c) if that session is dead, the lock auto-releases after ${staleMin} minutes`);
     out('Recommendation: treat this session as READ-ONLY until the lock clears.');
     out('git commit / git push here will be BLOCKED while the other session is live (interactive sessions only; headless sessions warn instead).');
+    await printPreflight(12 - 9);
     process.exit(0);
   }
 

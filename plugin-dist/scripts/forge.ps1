@@ -72,6 +72,8 @@ $KnownCommands = @{
     "legacy-rules" = "legacy-rules.ps1"
     "state"    = "state.ps1"
     "dispatch" = "dispatch.ps1"
+    "decide"   = "decide.ps1"
+    "board"    = "board.ps1"
     "help"     = "help.ps1"
     "version"  = "version.ps1"
 }

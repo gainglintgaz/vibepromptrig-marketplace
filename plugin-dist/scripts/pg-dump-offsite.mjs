@@ -32,12 +32,12 @@
 //   - The per-target ledger row (event=pg_dump_offsite) is preserved verbatim; the single
 //     event=scheduled_run row is the NEW T3 run-summary contract layered on top.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { gzipSync } from 'node:zlib';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync, mkdirSync, writeFileSync, readFileSync, statSync,
-  renameSync, rmSync, readdirSync,
+  renameSync, rmSync, readdirSync, linkSync, copyFileSync,
 } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,6 +45,9 @@ import process from 'node:process';
 
 import { appendJsonl, utcStamp } from './hooks/hook-lib.mjs';
 import { artifactSetDigest, canonicalArtifactSet, cleanStorageSnapshot, createStorageSnapshot, custodyArtifacts } from './custody-storage.mjs';
+import { libpqChildEnv } from './pg-conn-env.mjs';
+import { withBoundedRetries } from './bounded-retry.mjs';
+import { acquireRunLock } from './run-lock.mjs';
 
 const JOB = 'pg-dump-offsite';
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -68,6 +71,65 @@ function failLoud(detail) {
   process.stderr.write(`[FAIL] ${JOB}: ${detail}\n`);
   writeRunSummary('fail', detail);
   process.exit(1);
+}
+
+// ---- Fail-fast limits (2026-11-27 hang: a stalled child blocked a no-timeout spawnSync until the
+// scheduler's 72 h limit, with no fail row). Every external call is now bounded, stdin is closed,
+// the child TREE is killed on timeout (scoop shims spawn the real binary as a child), and a
+// run-level wall-clock deadline + signal handlers always leave a `fail` row. Env overrides exist
+// for tests and operators; values are milliseconds. ----
+const MIN_MS = 60_000;
+function envMs(name, fallback) {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+const RUN_TIMEOUT_MS = envMs('VF_BACKUP_RUN_TIMEOUT_MS', 4 * 60 * MIN_MS);
+const PG_DUMP_TIMEOUT_MS = envMs('VF_BACKUP_PG_DUMP_TIMEOUT_MS', 30 * MIN_MS);
+const UPLOAD_TIMEOUT_MS = envMs('VF_BACKUP_UPLOAD_TIMEOUT_MS', 30 * MIN_MS);
+const TOOL_TIMEOUT_MS = envMs('VF_BACKUP_TOOL_TIMEOUT_MS', 10 * MIN_MS);
+const PRESENCE_TIMEOUT_MS = 30_000;
+// Appended to EVERY rclone call: bound connect/idle time and retries, never prompt for a password.
+// --protondrive-replace-existing-draft (2026-12-06): an interrupted Proton Drive upload leaves a
+// server-side DRAFT under that file name, and every later attempt then fails with "a draft exist",
+// so one network hiccup failed the provider for good (reproduced: run 2026-12-06 08:57). Artifact
+// names carry a per-run backup_set id, so a same-name draft can only be this runner's own failed
+// attempt; replacing it is safe. rclone ignores the flag on every other backend (R2 verified).
+const RCLONE_SAFE_FLAGS = ['--contimeout', '30s', '--timeout', '120s', '--low-level-retries', '3', '--retries', '2', '--ask-password=false',
+  '--protondrive-replace-existing-draft=true'];
+// pg_dump: never prompt (the URI carries the credential), and never wait forever for table locks.
+const PG_DUMP_ARGS = ['--format=plain', '--no-owner', '--no-acl', '--quote-all-identifiers', '--no-password', '--lock-wait-timeout=120s'];
+
+const activeChildren = new Set();
+
+function killTree(child) {
+  if (!child || !child.pid) return;
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 15_000 });
+    } else {
+      process.kill(-child.pid, 'SIGKILL'); // children are spawned detached = own process group
+    }
+  } catch {
+    try { child.kill('SIGKILL'); } catch { /* already gone */ }
+  }
+}
+
+function killAllChildren() {
+  for (const child of activeChildren) killTree(child);
+  activeChildren.clear();
+}
+
+function abortRun(detail) {
+  killAllChildren();
+  failLoud(detail);
+}
+
+function installRunGuards() {
+  const timer = setTimeout(() => abortRun(`run exceeded the ${Math.round(RUN_TIMEOUT_MS / 1000)}s wall-clock limit; child processes killed`), RUN_TIMEOUT_MS);
+  timer.unref();
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK']) {
+    try { process.on(signal, () => abortRun(`interrupted by ${signal}; child processes killed`)); } catch { /* signal unsupported on this OS */ }
+  }
 }
 
 // ---- Minimal arg parser (Node stdlib only) ----
@@ -193,11 +255,11 @@ function resolveProvider(provider) {
   };
 }
 
-function findNewestReceipt(receiptDir, targetName, providers, storageRequired = false) {
+function findNewestReceipt(receiptDir, targetName, providers, storageRequired = false, minProviders = 1) {
   if (!existsSync(receiptDir)) return null;
   const prefix = `${targetName}-`;
   const expectedProviders = providers.filter((provider) => provider.required || provider.configured);
-  if (expectedProviders.length < (storageRequired ? 2 : 1) || new Set(expectedProviders.map((provider) => provider.name)).size !== expectedProviders.length
+  if (expectedProviders.length < Math.max(minProviders, storageRequired ? 2 : 1) || new Set(expectedProviders.map((provider) => provider.name)).size !== expectedProviders.length
     || expectedProviders.some((provider) => !provider.configured)) return null;
   const receiptGroups = new Map();
   const now = Date.now();
@@ -266,60 +328,108 @@ function emitBackupAgeAlarm(target, previous, maxAgeHours, catchup) {
   });
 }
 
-function uploadAndVerify(rclonePath, provider, { artifacts, receiptFile, receiptName }) {
-  const remoteDir = `${provider.remote}:${provider.path}`;
-  const uploads = artifacts.flatMap((artifact) => [
-    { local: artifact.path, remoteName: artifact.name },
-    { local: artifact.sidecar_path, remoteName: `${artifact.name}.sha256` },
-  ]);
-  uploads.push({ local: receiptFile, remoteName: receiptName });
-  for (const upload of uploads) {
-    const copy = runTool(rclonePath, ['copyto', upload.local, `${remoteDir}/${upload.remoteName}`, '--progress=false'],
-      { windowsHide: true, encoding: 'utf8' });
-    if (copy.error || copy.status !== 0) throw new Error('upload failed');
-  }
-  const listing = runTool(rclonePath, ['lsf', remoteDir, '--files-only'], { windowsHide: true, encoding: 'utf8' });
-  if (listing.error || listing.status !== 0) throw new Error('verification listing failed');
-  const remoteFiles = new Set(String(listing.stdout || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean));
-  for (const upload of uploads) {
-    if (!remoteFiles.has(upload.remoteName)) throw new Error(`verification missing ${upload.remoteName}`);
-  }
-  for (const artifact of artifacts) {
-    const sidecarReadBack = runTool(rclonePath, ['cat', `${remoteDir}/${artifact.name}.sha256`], { windowsHide: true, encoding: 'utf8' });
-    if (sidecarReadBack.error || sidecarReadBack.status !== 0 || String(sidecarReadBack.stdout || '') !== readFileSync(artifact.sidecar_path, 'utf8')) {
-      throw new Error('ciphertext SHA-256 sidecar read-back failed');
-    }
-  }
-  const receiptReadBack = runTool(rclonePath, ['cat', `${remoteDir}/${receiptName}`], { windowsHide: true, encoding: 'utf8' });
-  if (receiptReadBack.error || receiptReadBack.status !== 0 || String(receiptReadBack.stdout || '') !== readFileSync(receiptFile, 'utf8')) {
-    throw new Error('custody receipt read-back failed');
-  }
-  for (const artifact of artifacts) {
-    const ciphertextReadBack = join(dirname(artifact.path), `.${artifact.name}.provider-readback-${randomUUID()}`);
-    try {
-      const copyBack = runTool(rclonePath, ['copyto', `${remoteDir}/${artifact.name}`, ciphertextReadBack, '--progress=false'],
-        { windowsHide: true, encoding: 'utf8' });
-      if (copyBack.error || copyBack.status !== 0 || !existsSync(ciphertextReadBack)) {
-        throw new Error('ciphertext read-back failed');
-      }
-      if (sha256File(ciphertextReadBack) !== artifact.sha256) {
-        throw new Error('ciphertext SHA-256 read-back mismatch');
-      }
-    } finally {
-      try { rmSync(ciphertextReadBack, { force: true }); } catch { /* best effort; encrypted bytes only */ }
-    }
-  }
-  return remoteDir;
+// One rclone call: bounded wall-clock + the RCLONE_SAFE_FLAGS limits, and a bounded retry because a
+// single R2 read was seen to stall past its idle limit while an immediate retry succeeded
+// (2026-12-04). All rclone calls here are idempotent (copyto of identical bytes, cat, lsf).
+// Read calls get a short per-attempt cap; worst case = RCLONE_ATTEMPTS x per-attempt timeout.
+const RCLONE_ATTEMPTS = Math.max(1, Math.min(5, Number.parseInt(process.env.VF_BACKUP_RCLONE_ATTEMPTS || '2', 10) || 2));
+const RCLONE_READ_TIMEOUT_MS = envMs('VF_BACKUP_RCLONE_READ_TIMEOUT_MS', 3 * MIN_MS);
+function runRclone(rclonePath, rcloneArgs, timeoutMs = RCLONE_READ_TIMEOUT_MS) {
+  return withBoundedRetries(
+    () => runTool(rclonePath, [...rcloneArgs, ...RCLONE_SAFE_FLAGS], { windowsHide: true, encoding: 'utf8', timeoutMs }),
+    { attempts: RCLONE_ATTEMPTS },
+  );
 }
 
-function publishVerifiedReceipt(rclonePath, remoteDir, receiptFile, receiptName) {
+// Failure label that distinguishes "timed out and was killed" from an ordinary non-zero exit.
+function toolFailure(result, label) {
+  return new Error(result && result.error && result.error.code === 'ETIMEDOUT' ? `${label} timed out (killed)` : `${label} failed`);
+}
+
+// Batched provider custody (2026-12-06). Proton Drive pays a fixed session cost on EVERY rclone
+// invocation: measured 2026-12-06, a 106-byte `cat` took 112 s and an `lsf` 82 s, while ONE batched
+// `copy --files-from` of a whole 92-file backup set took 204 s. The old one-call-per-file flow made
+// ~140 calls per provider (46 artifacts + 46 sidecars up, 46 sidecar cats, 46 ciphertext read-backs),
+// so a single call past its per-attempt cap failed the provider (runs 2026-12-05 20:13 and 21:12)
+// even though every byte had landed. Now: one batched upload, one receipt upload, one listing and
+// ONE batched read-back; every check that existed before (presence, exact sidecar bytes, exact
+// receipt bytes, ciphertext SHA-256) is still made, locally, on the downloaded copies.
+function remoteRelative(name) {
+  const rel = String(name);
+  if (!rel || rel.includes('..') || /^[\\/]/.test(rel) || /^[A-Za-z]:/.test(rel)) throw new Error('unsafe artifact name');
+  return rel;
+}
+
+async function uploadAndVerify(rclonePath, provider, { artifacts, receiptFile, receiptName }) {
+  const remoteDir = `${provider.remote}:${provider.path}`;
+  const uploads = artifacts.flatMap((artifact) => [
+    { local: artifact.path, remoteName: remoteRelative(artifact.name) },
+    { local: artifact.sidecar_path, remoteName: remoteRelative(`${artifact.name}.sha256`) },
+  ]);
+  const workRoot = dirname(artifacts[0]?.path || receiptFile);
+  const batchId = randomUUID();
+  const stageDir = join(workRoot, `.provider-batch-${batchId}`);
+  const readDir = join(workRoot, `.provider-readback-${batchId}`);
+  const uploadList = `${stageDir}.files`;
+  const readList = `${readDir}.files`;
+  try {
+    // Stage the artifacts under their remote names (hard link; byte copy when linking is refused) so
+    // one `rclone copy --files-from` uploads the whole set. Ciphertext and sidecars only.
+    mkdirSync(stageDir, { recursive: true });
+    for (const upload of uploads) {
+      const target = join(stageDir, upload.remoteName);
+      mkdirSync(dirname(target), { recursive: true });
+      try { linkSync(upload.local, target); } catch { copyFileSync(upload.local, target); }
+    }
+    writeFileSync(uploadList, `${uploads.map((u) => u.remoteName).join('\n')}\n`, 'utf8');
+    const copy = await runRclone(rclonePath, ['copy', stageDir, remoteDir, '--files-from', uploadList, '--no-traverse', '--progress=false'], UPLOAD_TIMEOUT_MS);
+    if (copy.error || copy.status !== 0) throw toolFailure(copy, 'upload');
+    // The pending receipt still goes up last, after every artifact it describes.
+    const receiptCopy = await runRclone(rclonePath, ['copyto', receiptFile, `${remoteDir}/${receiptName}`, '--progress=false'], UPLOAD_TIMEOUT_MS);
+    if (receiptCopy.error || receiptCopy.status !== 0) throw toolFailure(receiptCopy, 'receipt upload');
+
+    const listing = await runRclone(rclonePath, ['lsf', remoteDir, '--files-only', '--recursive']);
+    if (listing.error || listing.status !== 0) throw toolFailure(listing, 'verification listing');
+    const remoteFiles = new Set(String(listing.stdout || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean));
+    for (const name of [...uploads.map((u) => u.remoteName), receiptName]) {
+      if (!remoteFiles.has(name)) throw new Error(`verification missing ${name}`);
+    }
+
+    mkdirSync(readDir, { recursive: true });
+    writeFileSync(readList, `${[...uploads.map((u) => u.remoteName), receiptName].join('\n')}\n`, 'utf8');
+    const readBack = await runRclone(rclonePath, ['copy', remoteDir, readDir, '--files-from', readList, '--no-traverse', '--progress=false'], UPLOAD_TIMEOUT_MS);
+    if (readBack.error || readBack.status !== 0) throw toolFailure(readBack, 'ciphertext read-back');
+    for (const artifact of artifacts) {
+      const sidecarCopy = join(readDir, `${artifact.name}.sha256`);
+      if (!existsSync(sidecarCopy) || readFileSync(sidecarCopy, 'utf8') !== readFileSync(artifact.sidecar_path, 'utf8')) {
+        throw new Error('ciphertext SHA-256 sidecar read-back failed');
+      }
+    }
+    const receiptCopyBack = join(readDir, receiptName);
+    if (!existsSync(receiptCopyBack) || readFileSync(receiptCopyBack, 'utf8') !== readFileSync(receiptFile, 'utf8')) {
+      throw new Error('custody receipt read-back failed');
+    }
+    for (const artifact of artifacts) {
+      const ciphertextCopy = join(readDir, artifact.name);
+      if (!existsSync(ciphertextCopy)) throw new Error('ciphertext read-back failed');
+      if (sha256File(ciphertextCopy) !== artifact.sha256) throw new Error('ciphertext SHA-256 read-back mismatch');
+    }
+    return remoteDir;
+  } finally {
+    // Encrypted bytes and name lists only; best effort, and the run's stale-file sweep matches both prefixes.
+    for (const path of [stageDir, readDir, uploadList, readList]) {
+      try { rmSync(path, { recursive: true, force: true }); } catch { /* best effort */ }
+    }
+  }
+}
+
+async function publishVerifiedReceipt(rclonePath, remoteDir, receiptFile, receiptName) {
   const remoteReceipt = `${remoteDir}/${receiptName}`;
-  const copy = runTool(rclonePath, ['copyto', receiptFile, remoteReceipt, '--progress=false'],
-    { windowsHide: true, encoding: 'utf8' });
-  if (copy.error || copy.status !== 0) throw new Error('verified receipt upload failed');
-  const readBack = runTool(rclonePath, ['cat', remoteReceipt], { windowsHide: true, encoding: 'utf8' });
+  const copy = await runRclone(rclonePath, ['copyto', receiptFile, remoteReceipt, '--progress=false'], UPLOAD_TIMEOUT_MS);
+  if (copy.error || copy.status !== 0) throw toolFailure(copy, 'verified receipt upload');
+  const readBack = await runRclone(rclonePath, ['cat', remoteReceipt]);
   if (readBack.error || readBack.status !== 0 || String(readBack.stdout || '') !== readFileSync(receiptFile, 'utf8')) {
-    throw new Error('verified custody receipt read-back failed');
+    throw toolFailure(readBack, 'verified custody receipt read-back');
   }
 }
 
@@ -339,13 +449,13 @@ function toolPresent(binary) {
   // untrusted input, so the Windows .cmd/.bat shell retry below is injection-safe -- the credential-
   // bearing pg_dump/rclone spawns in the main loop stay shell:false to eliminate injection risk.
   try {
-    const r = spawnSync(binary, ['--version'], { stdio: 'ignore', windowsHide: true });
+    const r = spawnSync(binary, ['--version'], { stdio: 'ignore', windowsHide: true, timeout: PRESENCE_TIMEOUT_MS });
     if (!r.error) return true;
     if (r.error.code !== 'ENOENT') return true; // EACCES / other -> let the real spawn give the verdict
     // Windows: spawnSync (shell:false) cannot exec a .cmd/.bat wrapper -> ENOENT. PowerShell's `&`
     // CAN, so re-probe through the shell ONLY for those extensions to preserve .ps1 behavior.
     if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(binary)) {
-      const rs = spawnSync(binary, ['--version'], { stdio: 'ignore', windowsHide: true, shell: true });
+      const rs = spawnSync(binary, ['--version'], { stdio: 'ignore', windowsHide: true, shell: true, timeout: PRESENCE_TIMEOUT_MS });
       return !rs.error;
     }
     return false;
@@ -357,17 +467,77 @@ function toolPresent(binary) {
 // invoke it as `cmd.exe /c <wrapper> <args...>` -- still an argv ARRAY, so each arg (including the
 // connection string) is passed literally, never parsed by a shell. Real Windows pg_dump.exe /
 // rclone.exe resolve directly and skip this path.
-function runTool(binary, toolArgs, opts) {
-  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(binary)) {
-    return spawnSync(process.env.ComSpec || 'cmd.exe', ['/c', binary, ...toolArgs],
-      { ...opts, shell: false });
-  }
-  return spawnSync(binary, toolArgs, { ...opts, shell: false });
+//
+// Async + bounded (fail-fast, 2026-11-27): resolves {status, signal, stdout, stderr, error}. On
+// timeout the whole process TREE is killed and `error.code === 'ETIMEDOUT'`. stdin is closed
+// (NUL) unless `input` is supplied, so a child can never wait on an interactive prompt that reads
+// stdin. stderr is drained and discarded (never echoed: it can reflect connection details).
+// opts: { env, encoding: 'utf8'|'buffer', input, timeoutMs, maxBuffer }.
+function runTool(binary, toolArgs, opts = {}) {
+  const wrapper = process.platform === 'win32' && /\.(cmd|bat)$/i.test(binary);
+  const command = wrapper ? (process.env.ComSpec || 'cmd.exe') : binary;
+  const argv = wrapper ? ['/c', binary, ...toolArgs] : toolArgs;
+  const timeoutMs = opts.timeoutMs || TOOL_TIMEOUT_MS;
+  const maxBuffer = opts.maxBuffer || 64 * 1024 * 1024;
+  const hasInput = opts.input !== undefined;
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(command, argv, {
+        env: opts.env || process.env,
+        shell: false,
+        windowsHide: true,
+        detached: process.platform !== 'win32', // own process group so killTree can signal it
+        stdio: [hasInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      resolve({ status: null, signal: null, stdout: opts.encoding === 'buffer' ? Buffer.alloc(0) : '', stderr: '', error });
+      return;
+    }
+    activeChildren.add(child);
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+    let error = null;
+    let grace = null;
+    const finish = (status, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (grace) clearTimeout(grace);
+      activeChildren.delete(child);
+      const out = Buffer.concat(chunks);
+      resolve({ status, signal, stdout: opts.encoding === 'buffer' ? out : out.toString('utf8'), stderr: '', error });
+    };
+    const timer = setTimeout(() => {
+      error = Object.assign(new Error(`tool timed out after ${timeoutMs}ms`), { code: 'ETIMEDOUT' });
+      killTree(child);
+      // A grandchild holding the pipes open must not keep us waiting after the kill.
+      grace = setTimeout(() => finish(null, 'SIGKILL'), 5_000);
+    }, timeoutMs);
+    child.stdout.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBuffer) {
+        if (!error) error = Object.assign(new Error('tool output exceeded the buffer cap'), { code: 'ENOBUFS' });
+        killTree(child);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    child.stderr.on('data', () => { /* drained and discarded on purpose */ });
+    child.on('error', (e) => { error = error || e; finish(null, null); });
+    child.on('close', (status, signal) => finish(status, signal));
+    if (hasInput) {
+      child.stdin.on('error', () => { /* child exited before reading input; status reports it */ });
+      child.stdin.end(opts.input);
+    }
+  });
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) { printHelp(); writeRunSummary('skipped', 'help'); process.exit(0); }
+  installRunGuards();
 
   const configPath = args.config || join(FACTORY_ROOT, 'scripts', 'backup-targets.json');
   // The registry owns its restore-manifest references. This keeps an explicit fixture/worktree
@@ -445,6 +615,27 @@ async function main() {
     process.exit(0);
   }
 
+  // ---- One run at a time (2026-12-06: the 02:00 run took 89 min and overlapped the 03:00 task).
+  // A live holder makes this run skip LOUDLY: stdout + a `skipped` row naming the holder, no dump,
+  // no upload. A lock left by a dead or over-deadline run is taken over and announced. The lock is
+  // released on every exit path (success, failLoud, abort) via the process 'exit' hook. ----
+  if (!args.dryRun) {
+    const lockPath = join(FACTORY_ROOT, 'backups', '.pg-dump-offsite.lock');
+    let lock;
+    try { lock = acquireRunLock(lockPath, { staleMs: RUN_TIMEOUT_MS + 10 * MIN_MS }); }
+    catch (e) { failLoud(`could not take the run lock ${lockPath}: ${e.message}`); }
+    if (!lock.acquired) {
+      const who = `pid ${lock.holder.pid}, started ${lock.holder.started_at}`;
+      process.stdout.write(`[SKIP] another pg-dump-offsite run is in progress (${who}); this run did not back up anything.\n`);
+      writeRunSummary('skipped', `another run in progress (${who}); this run did not back up`);
+      process.exit(0);
+    }
+    if (lock.tookOverStale) {
+      process.stderr.write(`[WARN] stale run lock (pid ${lock.stale?.pid ?? 'unknown'}, started ${lock.stale?.started_at ?? 'unknown'}) taken over\n`);
+    }
+    process.on('exit', lock.release);
+  }
+
   // ---- Tool presence (fail-loud BEFORE attempting any dump; a backup must never silently no-op) ----
   // pg_dump is always required. rclone is required when a remote+path is configured for any selected
   // target; if every selected target is local-only, rclone isn't needed.
@@ -495,14 +686,19 @@ async function main() {
     const providers = Array.isArray(t.providers) ? t.providers.map(resolveProvider) : [];
     const requiredProviders = providers.filter((p) => p.required);
     const r2Provider = requiredProviders.find((p) => p.name === 'r2' && p.kind === 'rclone');
-    if (!r2Provider || (t.storage?.required === true && (requiredProviders.length < 2 || new Set(requiredProviders.map((p) => p.name)).size !== requiredProviders.length))
+    // The provider minimum is explicit per target (min_required_providers) and never lower than the
+    // Storage rule, so a target without Storage cannot silently drop to a single custody provider.
+    const minProviders = Math.max(Number.isInteger(t.min_required_providers) ? t.min_required_providers : 1,
+      t.storage?.required === true ? 2 : 1);
+    if (!r2Provider || requiredProviders.length < minProviders
+      || new Set(requiredProviders.map((p) => p.name)).size !== requiredProviders.length
       || requiredProviders.some((p) => p.kind !== 'rclone' || !p.configured)) {
       process.stderr.write(`[FAIL] ${name} -- two distinct configured required custody providers (including r2) are mandatory\n`);
       results.push({ target: name, status: 'fail', reason: 'two required configured custody providers missing' });
       anyFailed = true;
       continue;
     }
-    const previous = findNewestReceipt(receiptDir, name, providers, t.storage?.required === true);
+    const previous = findNewestReceipt(receiptDir, name, providers, t.storage?.required === true, minProviders);
     const ageMs = previous ? Date.now() - previous.time : Infinity;
     const stale = ageMs > maxAgeHours * 60 * 60 * 1000;
     if (stale) emitBackupAgeAlarm(name, previous, maxAgeHours, args.startupCatchup);
@@ -541,14 +737,28 @@ async function main() {
       anyFailed = true;
       continue;
     }
+    // Post-quantum guard: once a target opts in, a classic X25519 recipient (age1...) is refused
+    // before anything is dumped, so the job can never quietly fall back to a key that a future
+    // quantum computer could break ("harvest now, decrypt later"). age >= 1.3 hybrid
+    // ML-KEM-768 + X25519 recipients start with age1pq1. The value itself is never printed.
+    if (t.require_pq_recipient === true && !String(ageRecipient).trim().startsWith('age1pq1')) {
+      process.stderr.write(`[FAIL] ${name} -- require_pq_recipient is set but $${ageRecipientEnv} is not a post-quantum age recipient (age1pq1...); nothing was dumped\n`);
+      results.push({ target: name, status: 'fail', reason: 'classic age recipient refused (require_pq_recipient)' });
+      anyFailed = true;
+      continue;
+    }
 
     process.stdout.write(`[RUN ] ${name} -> encrypted required custody providers\n`);
+    // A deferred Storage contract is never silently dropped: every run says so, and the ok summary
+    // row carries it, so photo custody cannot look green while it is not being captured.
+    if (t.storage_deferred && !t.storage) {
+      process.stderr.write(`[HOLD] ${name} -- Storage custody NOT captured: pending mode-scoped paths (storage_deferred)\n`);
+    }
 
     if (args.dryRun) {
       // Print the PLANNED commands with the credential VALUE redacted; do NOT execute.
-      const pgArgsRedacted = ['--format=plain', '--no-owner', '--no-acl', '--quote-all-identifiers'];
       process.stdout.write(`        (dry-run; not executing)\n`);
-      process.stdout.write(`        planned: PGDATABASE=<REDACTED $${pgUriEnv}> ${args.pgDumpPath} ${pgArgsRedacted.join(' ')}  | gzip -> ${dumpFile}\n`);
+      process.stdout.write(`        planned: PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE=<REDACTED from $${pgUriEnv}> ${args.pgDumpPath} ${PG_DUMP_ARGS.join(' ')}  | gzip -> ${dumpFile}\n`);
       process.stdout.write(`        planned: ${args.agePath} --encrypt --recipient <REDACTED $${String(t.age_recipient_env || '')}> --output ${ciphertextFile} ${dumpFile}\n`);
       for (const provider of providers) {
         if (!provider.configured && provider.required) {
@@ -566,18 +776,24 @@ async function main() {
     }
 
     // ---- pg_dump -> Buffer -> gzip ----
-    // Pass the connection string through PGDATABASE, never argv. External stderr is deliberately not
-    // echoed because provider/client diagnostics can reflect connection details on some versions.
+    // Pass the connection through discrete libpq env vars (PGHOST/PGPORT/PGUSER/PGPASSWORD/...),
+    // never argv. A URI in PGDATABASE is NOT expanded by libpq and silently targets localhost (see
+    // pg-conn-env.mjs). External stderr is deliberately not echoed because provider/client
+    // diagnostics can reflect connection details on some versions.
     let dumpOk = false;
+    let dumpFailure = '';
     const tmp = `${dumpFile}.tmp`;
     try {
-      const pgArgs = ['--format=plain', '--no-owner', '--no-acl', '--quote-all-identifiers'];
-      const r = runTool(args.pgDumpPath, pgArgs, {
+      let pgEnv;
+      try { pgEnv = libpqChildEnv(pgUri, process.env, { PGCONNECT_TIMEOUT: process.env.PGCONNECT_TIMEOUT || '30' }); }
+      catch (e) { throw new Error(`env var ${pgUriEnv} is not a usable connection URI: ${e.message}`); }
+      const r = await runTool(args.pgDumpPath, PG_DUMP_ARGS, {
         maxBuffer: 1024 * 1024 * 1024, // 1 GiB cap for the SQL text before gzip
-        windowsHide: true,
         encoding: 'buffer',
-        env: { ...process.env, PGDATABASE: pgUri },
+        timeoutMs: PG_DUMP_TIMEOUT_MS,
+        env: pgEnv,
       });
+      if (r.error && r.error.code === 'ETIMEDOUT') throw new Error(`pg_dump timed out after ${Math.round(PG_DUMP_TIMEOUT_MS / 1000)}s and was killed`);
       if (r.error) throw new Error('pg_dump spawn failed (external detail redacted)');
       if (r.status !== 0) {
         throw new Error(`pg_dump exit ${r.status} (external stderr redacted)`);
@@ -594,11 +810,12 @@ async function main() {
       }
     } catch (e) {
       process.stderr.write(`[FAIL] ${name} pg_dump: ${e.message}\n`);
+      if (/timed out/.test(e.message)) dumpFailure = 'pg_dump timed out';
       try { if (existsSync(tmp)) rmSync(tmp, { force: true }); } catch { /* best effort */ }
     }
 
     if (!dumpOk) {
-      results.push({ target: name, status: 'fail', reason: 'pg_dump failed' });
+      results.push({ target: name, status: 'fail', reason: dumpFailure || 'pg_dump failed' });
       anyFailed = true;
       continue;
     }
@@ -610,10 +827,10 @@ async function main() {
     let sidecar;
     let ciphertextHash;
     try {
-      const encrypted = runTool(args.agePath, ['--encrypt', '--recipient', ageRecipient, '--output', ciphertextTmp, dumpFile],
-        { windowsHide: true, encoding: 'utf8' });
+      const encrypted = await runTool(args.agePath, ['--encrypt', '--recipient', ageRecipient, '--output', ciphertextTmp, dumpFile],
+        { encoding: 'utf8', timeoutMs: TOOL_TIMEOUT_MS });
       if (encrypted.error || encrypted.status !== 0 || !existsSync(ciphertextTmp) || statSync(ciphertextTmp).size === 0) {
-        throw new Error('age encryption failed');
+        throw new Error(encrypted.error && encrypted.error.code === 'ETIMEDOUT' ? 'age encryption timed out (killed)' : 'age encryption failed');
       }
       renameSync(ciphertextTmp, ciphertextFile);
       ciphertextHash = sha256File(ciphertextFile);
@@ -644,6 +861,13 @@ async function main() {
       });
       if (storageSnapshot) {
         process.stdout.write(`        Storage encrypted: ${storageSnapshot.object_count} opaque object ciphertext(s) + encrypted manifest\n`);
+        for (const excluded of storageSnapshot.excluded_buckets || []) {
+          process.stdout.write(`        Storage bucket '${excluded.bucket}' excluded by config (${excluded.object_count} object(s)): ${excluded.reason}\n`);
+        }
+        const tr = storageSnapshot.transition;
+        if (tr && (tr.duplicates_skipped || tr.pending_p6_custody)) {
+          process.stderr.write(`[HOLD] ${name} -- Storage transition exclusion active: ${tr.duplicates_skipped} verified flat duplicate(s) skipped, ${tr.pending_p6_custody} object(s) pending P6 custody NOT captured\n`);
+        }
       }
     } catch (error) {
       cleanStorageSnapshot(storageSnapshot);
@@ -708,21 +932,26 @@ async function main() {
         // Publish the local receipt only after provider read-back succeeds. Startup catch-up scans
         // only final *.custody-receipt.json names, so an interrupted/failed upload cannot look fresh.
         writeFileSync(pendingReceiptPath, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
-        const remoteDir = uploadAndVerify(args.rclonePath, provider, {
+        const remoteDir = await uploadAndVerify(args.rclonePath, provider, {
           artifacts, receiptFile: pendingReceiptPath, receiptName,
         });
         receipt.provider_verification.status = 'verified';
         receipt.provider_verification.verified_at = new Date().toISOString();
         writeFileSync(pendingReceiptPath, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
-        publishVerifiedReceipt(args.rclonePath, remoteDir, pendingReceiptPath, receiptName);
+        await publishVerifiedReceipt(args.rclonePath, remoteDir, pendingReceiptPath, receiptName);
         renameSync(pendingReceiptPath, receiptPath);
         providerResults.push({ provider: provider.name, status: 'verified', remote: remoteDir, receipt: basename(receiptPath) });
         process.stdout.write(`        ${provider.name} custody receipt verified\n`);
-      } catch {
+      } catch (e) {
         try { rmSync(pendingReceiptPath, { force: true }); } catch { /* best effort */ }
-        providerResults.push({ provider: provider.name, status: 'fail', reason: 'upload or receipt verification failed' });
+        // e.message is one of this file's fixed labels ("upload timed out (killed)", ...) - never tool output.
+        const timedOut = /timed out/.test(String(e && e.message));
+        providerResults.push({ provider: provider.name, status: 'fail', reason: timedOut ? 'upload or receipt verification timed out' : 'upload or receipt verification failed' });
         anyFailed = true;
-        process.stderr.write(`[FAIL] ${name} -- ${provider.name} upload/receipt verification failed\n`);
+        // Only this file's own fixed labels are echoed (never external tool output), so an operator can
+        // tell which custody step failed without re-running blind.
+        const label = /^[A-Za-z0-9 .:()_\-]{1,120}$/.test(String(e && e.message)) ? ` [${e.message}]` : '';
+        process.stderr.write(`[FAIL] ${name} -- ${provider.name} upload/receipt verification ${timedOut ? 'timed out (child killed)' : 'failed'}${label}\n`);
       }
     }
     const configuredProviderFailed = providerResults.some((x) => {
@@ -741,7 +970,7 @@ async function main() {
       anyFailed = true;
       continue;
     }
-    results.push({ target: name, status: 'ok', artifact: basename(ciphertextFile), ciphertext_sha256: ciphertextHash, size_kb: sizeKb, storage: storageSnapshot ? { object_count: storageSnapshot.object_count, mode_aggregates: storageSnapshot.mode_aggregates } : undefined, providers: providerResults, full_continuity_inspected: restoreContract.fullContinuityInspected });
+    results.push({ target: name, status: 'ok', artifact: basename(ciphertextFile), ciphertext_sha256: ciphertextHash, size_kb: sizeKb, storage: storageSnapshot ? { object_count: storageSnapshot.object_count, mode_aggregates: storageSnapshot.mode_aggregates, excluded_buckets: storageSnapshot.excluded_buckets, transition: storageSnapshot.transition } : (t.storage_deferred ? 'deferred-pending-mode-scoped-paths' : undefined), providers: providerResults, full_continuity_inspected: restoreContract.fullContinuityInspected });
     okCount++;
   }
 
@@ -752,10 +981,11 @@ async function main() {
       const full = join(localDumpDir, f);
       try {
         const custodyArtifact = f === 'storage' || f.endsWith('.sql.gz') || f.endsWith('.sql.gz.age')
-          || f.endsWith('.sql.gz.age.sha256') || f.includes('.provider-readback-');
+          || f.endsWith('.sql.gz.age.sha256') || f.includes('.provider-readback-') || f.includes('.provider-batch-');
         if (custodyArtifact && statSync(full).mtimeMs < cutoff) {
           process.stdout.write(`[PRUNE] ${f} (>${args.retainLocalDays} days old)\n`);
-          rmSync(full, { force: true, recursive: f === 'storage' });
+          const batchLeftover = f.includes('.provider-readback-') || f.includes('.provider-batch-');
+          rmSync(full, { force: true, recursive: f === 'storage' || batchLeftover });
         }
       } catch { /* best effort per-file */ }
     }
@@ -803,7 +1033,15 @@ async function main() {
   if (uninspected) {
     process.stderr.write(`[NOTICE] ${uninspected} target(s) still have pending restore-manifest inspections; no full-continuity claim is made.\n`);
   }
-  writeRunSummary('ok', `${okCount} target(s) encrypted custody verified; ${uninspected} pending full-continuity inspections`);
+  const storageDeferred = results.filter((r) => r.status === 'ok' && r.storage === 'deferred-pending-mode-scoped-paths').map((r) => r.target);
+  const transitionNotes = results.filter((r) => r.status === 'ok' && (r.storage?.transition?.duplicates_skipped || r.storage?.transition?.pending_p6_custody))
+    .map((r) => `${r.target}: ${r.storage.transition.duplicates_skipped} verified flat duplicate(s) skipped, ${r.storage.transition.pending_p6_custody} pending P6 custody`);
+  if (storageDeferred.length) {
+    process.stderr.write(`[HOLD] Storage custody deferred for: ${storageDeferred.join(', ')} -- database only; photos NOT backed up.\n`);
+  }
+  writeRunSummary('ok', `${okCount} target(s) encrypted custody verified; ${uninspected} pending full-continuity inspections`
+    + (storageDeferred.length ? `; STORAGE DEFERRED (not captured): ${storageDeferred.join(', ')}` : '')
+    + (transitionNotes.length ? `; STORAGE TRANSITION: ${transitionNotes.join('; ')}` : ''));
   process.exit(0);
 }
 

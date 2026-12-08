@@ -65,7 +65,7 @@ Based on the declared vertical, select the 3-5 most relevant lessons:
 Write to `<project_path>\.claude\PREEMPTIVE_LESSONS.md`:
 
 ```markdown
-# PREEMPTIVE_LESSONS.md -- VibePromptRig v4.3.5
+# PREEMPTIVE_LESSONS.md -- VibePromptRig
 # Auto-generated at project scaffold/onboard. DO NOT EDIT -- regenerated on next onboard.
 # Generated: [date]
 # Source: cross-project signal analysis (last 90 days, [N] projects)

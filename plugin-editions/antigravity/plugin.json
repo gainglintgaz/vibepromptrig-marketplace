@@ -1,0 +1,25 @@
+{
+  "name": "vibepromptrig-lite",
+  "displayName": "VibePromptRig Lite",
+  "version": "5.3.0",
+  "description": "Planning, review and diagnosis skills and 14 specialist agents for AI-assisted coding, as plain Markdown. No hooks, scripts or servers.",
+  "author": {
+    "name": "gainglintgaz"
+  },
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "Use the second-look skill on the fix that just failed",
+    "Use the next skill to tell me what to do next in this project",
+    "Use the setup-lite skill to set this project up"
+  ],
+  "homepage": "https://github.com/gainglintgaz/vibepromptrig-marketplace#readme",
+  "license": "MIT",
+  "keywords": [
+    "planning",
+    "code-review",
+    "agents",
+    "skills",
+    "vibepromptrig"
+  ],
+  "repository": "https://github.com/gainglintgaz/vibepromptrig-marketplace"
+}

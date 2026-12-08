@@ -1,6 +1,6 @@
 # Privacy policy: VibePromptRig Lite
 
-Effective 2026-11-19. Applies to the plugin vibepromptrig-lite, version 5.2.5 and later until replaced.
+Effective 2026-11-19. Applies to the plugin vibepromptrig-lite, version 5.3.0 and later until replaced.
 
 ## What this plugin is
 
