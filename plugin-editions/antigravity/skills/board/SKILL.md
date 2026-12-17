@@ -20,7 +20,7 @@ The board is a view. It keeps no data of its own, so it cannot drift from the fi
 | `STATE.json` | `milestones` (id, title, due date) and `tasks`: id, title, owner tool, stage, `type`, `due`, `horizon`, `milestone`, owned `paths`, `acceptance`, `dependsOn`. Also `ownerActions`: steps only you can do. |
 | `PENDING_APPROVALS.md` | Open decision cards (see `/decide`). Each shows on the board with its options and recommendation. |
 
-If the project has the `forge board` command, use it: `forge board` prints the board, `forge board --write` saves `BOARD.md`, `forge board --check` lists what is missing and exits 1 when something is. The steps below give the same result by hand.
+If the project has the factory's board command, use it: it prints the board, saves `BOARD.md`, or lists what is missing. The steps below give the same result by hand.
 
 ## The fields
 
@@ -50,7 +50,7 @@ Type: <type>. Due: <date> (milestone <id>: <title>).
 Files you own (touch only these): <paths>.
 Done when: <acceptance>
 Wait for: <unfinished dependencies>
-First read <CLAUDE.md, GEMINI.md or AGENTS.md> in the project root. Start from a fresh branch off <the project's default branch, e.g. origin/main>. Write the failing test first, then the change, then run the targeted tests.
+First read the project's instructions file in the project root. Start from a fresh branch off <the project's default branch, e.g. origin/main>. Write the failing test first, then the change, then run the targeted tests.
 Open one pull request. Do not merge, publish, deploy or force push. Put open questions into PENDING_APPROVALS.md as decision cards, not into chat.
 Report: the pull request link, test results with counts, and what remains.
 ```
@@ -62,6 +62,6 @@ Say plainly that a one-click start is not confirmed on any host: the board gives
 ## Rules
 
 - Never copy a secret, key, token or an absolute path on your machine into the board. Replace it with `[removed]`.
-- Never change a stage, a due date or an owner to make the board look better. To change the plan, change `STATE.json` (`forge state set T1 due 2026-12-09`, `forge state milestone M2 --title "Board" --due 2026-12-10`) or ask.
+- Never change a stage, a due date or an owner to make the board look better. To change the plan, change `STATE.json` (with the factory's state command when the project has it) or ask.
 - Writing `BOARD.md` into a project that has none needs a yes first. Rewriting an existing `BOARD.md` is fine; it is generated.
 - A board lists work and decisions. It does not grant permission to do any of them: merging, publishing, deploying and spending still need their own approval.

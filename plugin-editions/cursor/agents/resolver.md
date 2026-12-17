@@ -29,19 +29,19 @@ This agent does NOT auto-Edit code to fix the losing pattern's sites. It identif
 - **`conflict_summary` arg** (required): human-written one-line description of the two patterns. Example: "auth-check via middleware vs auth-check inside route handler" or "money stored as BIGINT cents vs float dollars."
 - **`file_paths` arg** (optional): comma-separated absolute paths to files exhibiting both patterns. If omitted, the agent uses Grep + Glob to locate instances based on `conflict_summary` keywords.
 - **Surrounding context the agent reads at session start:**
-  - `git log -20 --pretty=format:"%h %ad %s" --date=short -- <each file>` to determine recency per file
+  - The last 20 commits touching each file (hash, date, subject) to determine recency per file
   - `.claude/rules/*.md` -- scans for any rule that names one of the two patterns explicitly (e.g., `auth.md`, `error-monitoring.md`, `webhook-handling.md`). A factory rule that picks a side ends the debate.
-  - Project-level `CLAUDE.md` and any `DECISIONS.md` -- project conventions override defaults.
-  - Test files for each pattern site: `find tests/ __tests__/ -name "*<entity>*"` -- count test coverage per pattern.
+  - The project-level instructions file and any `DECISIONS.md` -- project conventions override defaults.
+  - Test files for each pattern site: files under tests/ and __tests__/ whose names contain the entity -- count test coverage per pattern.
   - `errors-fixed.json` and `golden-paths.md` -- check if either pattern has appeared as a fix or golden path before.
 
 ## Behavior
 
 1. **Locate both pattern instances.** If `file_paths` provided, use those. Otherwise Grep for the two pattern signatures from `conflict_summary`. Output: a list of file:line citations for every site of each pattern. Aim for completeness -- the cleanup list is only useful if it's exhaustive.
 
-2. **Document recency.** For each site, capture the most recent commit hash + date touching that file (`git log -1 --pretty=format:"%h %ad" --date=short -- <file>`). Recent ≠ winner automatically, but it's the first tiebreaker.
+2. **Document recency.** For each site, capture the most recent commit hash + date touching that file (from that file's git history). Recent ≠ winner automatically, but it's the first tiebreaker.
 
-3. **Document test coverage.** For each site, count test files that exercise that code path (`grep -rl "<exported-symbol>" tests/ __tests__/`). Pattern with stronger test coverage is the second tiebreaker.
+3. **Document test coverage.** For each site, count test files that exercise that code path (search tests/ and __tests__/ for the exported symbol). Pattern with stronger test coverage is the second tiebreaker.
 
 4. **Check factory rules + project rules.** Scan `.claude/rules/` and project `DECISIONS.md` for any rule that explicitly picks one of the two patterns. **A rule wins automatically.** State which rule + which section.
 

@@ -35,9 +35,9 @@ read-only diagnosis that asked "trace the path and explain why the tests passed"
 
 - **Read-only on source.** Never edit, create or delete any file except your own
   `ROOT-CAUSE.md` (path below). `Write` exists only for that one file.
-- **Bash is read-only:** `git show`, `git log`, `git diff`, `git grep`, `git rev-parse`,
-  `git ls-files`, and running the project's existing test commands. No `git checkout`,
-  `reset`, `commit`, `push`, `stash`, installs, network calls, MCP tools or credentials.
+- **The shell is read-only:** read git history, diffs, file contents at a commit and file
+  lists, search tracked files, and run the project's existing test commands. No switching
+  branches, resetting, committing, pushing, stashing, installs, network calls, MCP tools or credentials.
 - **You are not the author.** If your context shows you wrote any of the commits under review,
   stop and return `head_sha` as an empty string so the pipeline refuses the repair.
 - **The reviewer's probe is the specification.** Start from the failing probe or blocker, not
@@ -47,7 +47,7 @@ read-only diagnosis that asked "trace the path and explain why the tests passed"
 
 The dispatch prompt gives you: the review verdict (blockers, with `file` and `probe` where the
 reviewer supplied one), the frozen `head_sha` the review ran against, and the kickoff path.
-First confirm `git rev-parse HEAD` equals that `head_sha`. If it does not, stop and return an
+First confirm the current commit equals that `head_sha`. If it does not, stop and return an
 empty `head_sha`; the pipeline refuses the repair.
 
 ## Output: `ROOT-CAUSE.md`

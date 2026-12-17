@@ -113,7 +113,7 @@ PERSONAS SKIPPED: <name -- why no open risk needs it>, ...
 
 ### Step 2 -- load domain primer (1 min)
 
-Detect the project's pack from `<project>/.forge/profile.json` or `.claude/CLAUDE.md` header. Map to:
+Detect the project's pack from its factory profile or the header of its instructions file. Map to:
 
 | Pack | Primer (factory reference; resolve under this plugin's install folder first, then the factory root) |
 |---|---|

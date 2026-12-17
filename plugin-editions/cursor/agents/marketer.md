@@ -7,7 +7,7 @@ description: "Drafts landing pages, case studies, posts and press copy in your v
 
 > **Gear (per gear-shift.md):** `model: opus, effort: medium` expresses the intended family.
 > `router_category: marketing_copy` selects the programmatic API route; read
-> `.claude/model-router.json` for that route's configured ID and prices. This preference does
+> the model router file for that route's configured ID and prices. This preference does
 > not prove which model the live seat or host-dispatched subagent resolves to: inspect the
 > active runtime (`/model`, `/status`) and provider-returned provenance for the actual identity.
 > Medium effort -- drafting copy is creative but not the deepest-reasoning lane.
@@ -58,7 +58,7 @@ All AI calls this agent makes route through the provider abstraction at `.claude
 (arch 9d7294c SS5.3) under `taskCategory: "marketing_copy"`, with the
 `configurable.budget_cents_per_month` hard-stop (A9) enforced BEFORE dispatch and the
 resolved-config hash logged for provenance (A8). Never embed a model name here -- it lives
-in `model-router.json`.
+in the model router file.
 
 This agent drafts anti-slop marketing content per the voice rules codified in
 `consulting.md` ("Anti-Slop Marketing Rules" section). Every output from this agent

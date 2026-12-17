@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import process from 'node:process';
 import * as S from './state-lib.mjs';
+import { ABS_PATH } from '../lib/redact.mjs';
 import { review, writeText } from './decide.mjs';
 
 export const SCHEMA = 'board/1';
@@ -40,8 +41,8 @@ const ACTIVE_NOW = new Set(['ready', 'active', 'review']);
 // and absolute machine paths never reach it, control characters are removed, length is bounded.
 // A drive letter counts only when no letter precedes it and no second slash follows (so "https://" is a URL,
 // not a drive); a Unix home-style folder counts only at the start of a word, never inside a URL.
-const ABS_PATH = /(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/](?![\\/])[^\s"'`)]*|\\\\[^\s"'`)]+|(?<![\w:/.-])\/[\w.-]+(?:\/[\w.-]*)+[^\s"'`)]*|(?<![\w:/.-])\/(?:home|Users|root|var|etc|tmp|opt|mnt|private|Volumes)\b[^\s"'`)]*|(?<![\w:/.-])~[\\/][^\s"'`)]*)/g;
-function clean(value, max = 240) {
+export { ABS_PATH }; // defined in lib/redact.mjs, the one scrubber
+export function clean(value, max = 240) {
   let text = String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (S.containsSecret(text)) return '[removed: secret-shaped text]';
   text = text.replace(ABS_PATH, '[path]');

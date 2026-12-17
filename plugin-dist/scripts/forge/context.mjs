@@ -19,7 +19,7 @@ const command = args[0] && !args[0].startsWith('-') ? args.shift().toLowerCase()
 
 function usage(exitCode = 0) {
   const output = [
-    'Usage: forge context [resolve|explain|check|install-plan|install-review|install|rollback] [options]',
+    'Usage: forge context [resolve|explain|pack|check|install-plan|install-review|install|rollback] [options]',
     '  --intent <name>       Task intent (ui, auth, finance, test, tooling, unknown)',
     '  --path <path>         In-scope path; repeatable',
     '  --capability <name>   Project/task capability; repeatable',
@@ -29,6 +29,7 @@ function usage(exitCode = 0) {
     '  --platform <name>     Global native target: codex, claude, or gemini',
     '  --target-root <path>  Explicit project root or home root for installation',
     '  --json                Emit resolution metadata as JSON (never full references)',
+    'pack: --intent <name> --paths <glob>... --budget <tokens> [--risk, --capability, --root <project>]',
   ].join('\n');
   (exitCode ? process.stderr : process.stdout).write(`${output}\n`);
   process.exit(exitCode);
@@ -70,16 +71,23 @@ try {
     process.stdout.write(`VF-CONTEXT-V2 manifest ${loaded.manifest.version}: valid\n`);
     process.exit(0);
   }
-  if (!['resolve', 'explain'].includes(command)) usage(1);
-  const { scenario, budgetBytes, json } = parseOptions(args);
-  const resolution = resolveContext(loaded.manifest, scenario);
-  const packet = renderContextPacket({ factoryRoot, manifest: loaded.manifest, resolution, budgetBytes });
-  if (json) {
-    process.stdout.write(`${JSON.stringify({ ...resolution, source_root: factoryRoot, packet: { bytes: packet.bytes, budget_bytes: packet.budget_bytes, card_paths: packet.card_paths } }, null, 2)}\n`);
-  } else if (command === 'explain') {
-    process.stdout.write(explainContextSelection(loaded.manifest, resolution, packet));
+  if (command === 'pack') {
+    // Loaded on demand: the portable project bundle carries the resolver without the compiler.
+    if (!existsSync(join(here, 'context-pack.mjs'))) throw new Error('pack is not part of this portable bundle; run it from the factory or plugin copy with --root <project>');
+    const { main: packMain } = await import('./context-pack.mjs');
+    await packMain(args, { factoryRoot, manifest: loaded.manifest });
   } else {
-    process.stdout.write(packet.content);
+    if (!['resolve', 'explain'].includes(command)) usage(1);
+    const { scenario, budgetBytes, json } = parseOptions(args);
+    const resolution = resolveContext(loaded.manifest, scenario);
+    const packet = renderContextPacket({ factoryRoot, manifest: loaded.manifest, resolution, budgetBytes });
+    if (json) {
+      process.stdout.write(`${JSON.stringify({ ...resolution, source_root: factoryRoot, packet: { bytes: packet.bytes, budget_bytes: packet.budget_bytes, card_paths: packet.card_paths } }, null, 2)}\n`);
+    } else if (command === 'explain') {
+      process.stdout.write(explainContextSelection(loaded.manifest, resolution, packet));
+    } else {
+      process.stdout.write(packet.content);
+    }
   }
 } catch (error) {
   const code = error.code ? ` ${error.code}` : '';

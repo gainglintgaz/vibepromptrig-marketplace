@@ -8,6 +8,12 @@
 // outcome-tracker AGENT layers interpretation/proposals on top when cloud Routines exist.
 //
 // Usage: node scripts/extract-rule-outcomes.mjs [--since="30 days ago"] [--json] [--no-report]
+//          [--root=<project>] [--propose-retirements] [--stale-days=90]
+//
+// It also counts the lessons loop (scripts/lib/lesson-cards.mjs): the lesson cards in
+// .vibepromptrig/lessons.md and the review records in .vibepromptrig/lesson-outcomes.md. Records are
+// counted apart from commit tags, so one catch noted in both places is never added twice.
+// --propose-retirements adds a decision card to the root's PENDING_APPROVALS.md for each quiet lesson.
 //
 // Tag conventions (commit BODY, not subject):
 //   [rule: VIBE-35] / [rule: vibe-standard]   -- a rule this commit upholds/fixes (multiple allowed)
@@ -20,6 +26,7 @@ import { join, dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { appendJsonl, utcStamp } from './hooks/hook-lib.mjs';
+import { STALE_DAYS, autoLoadable, proposeRetirements, readLessons } from './lib/lesson-cards.mjs';
 
 function optValue(name, def) {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -27,7 +34,7 @@ function optValue(name, def) {
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
-const factoryRoot = process.env.VIBE_ROOT || dirname(here);
+const factoryRoot = resolve(optValue('root', process.env.VIBE_ROOT || dirname(here)));
 const since = optValue('since', '30 days ago');
 const jsonMode = process.argv.includes('--json');
 const writeReport = !process.argv.includes('--no-report'); // DEFAULT ON (arg-less cron writes the report)
@@ -93,8 +100,77 @@ function scanRepo(repo, agg) {
   }
 }
 
+// Project folders are not named in the report: it can be committed, and folder names can be private.
+function collectLessons(repos) {
+  const out = { lessons: [], rules: {}, counted: 0, rejected: 0, folders: [] };
+  // A Map, so a rule id such as "constructor" or "__proto__" gets its own counter, never an inherited one.
+  const rules = new Map();
+  [...new Set([factoryRoot, ...repos])].forEach((root, i) => {
+    const project = i === 0 ? 'this folder' : `project ${i + 1}`;
+    const { cards, records, rejected } = readLessons(root);
+    if (!cards.length && !records.length && !rejected.length) return;
+    out.folders.push({ project, root });
+    out.counted += records.length;
+    out.rejected += rejected.length;
+    const loadable = new Set(autoLoadable(cards));
+    for (const c of cards) {
+      const mine = records.filter((r) => r.rule === c.id);
+      const count = (kind) => (records.length ? mine.filter((r) => r.outcome === kind).length : null);
+      out.lessons.push({ project, id: c.id, status: c.status, autoLoaded: loadable.has(c), loaded: c.loaded, prevented: count('PREVENTED'), missed: count('MISSED') });
+    }
+    for (const r of records) {
+      // Lesson ids are numbered per project, so another project's L1 is not this one's.
+      const key = i > 0 && /^L\d+$/.test(r.rule) ? `${r.rule} (${project})` : r.rule;
+      if (!rules.has(key)) rules.set(key, { prevented: 0, missed: 0 });
+      const b = rules.get(key);
+      if (r.outcome === 'MISSED') b.missed += 1; else b.prevented += 1;
+    }
+  });
+  out.rules = Object.fromEntries(rules);
+  return out;
+}
+
+const shown = (n) => (n === null ? 'not measured' : n);
+
+function lessonSections({ lessons, rules, counted, rejected }) {
+  const cardRows = lessons.length
+    ? lessons.map((l) => `| ${l.project} | ${l.id} | ${l.status} | ${l.autoLoaded ? 'yes' : 'no'} | ${shown(l.loaded)} | ${shown(l.prevented)} | ${shown(l.missed)} |`)
+    : ['| _(no lesson cards found)_ |  |  |  |  |  |  |'];
+  const ruleRows = counted
+    ? Object.keys(rules).sort().map((k) => {
+      const { prevented, missed } = rules[k];
+      return `| \`${k}\` | ${prevented} | ${missed} | ${Math.round((prevented / (prevented + missed)) * 1000) / 1000} |`;
+    })
+    : ['| _(no review records found)_ |  |  |  |'];
+  return `## Lesson cards
+
+| Project | Lesson | Status | Auto-loaded | Loaded | Prevented | Missed |
+|---|---|---|---|---:|---:|---:|
+${cardRows.join('\n')}
+
+## Review outcome records
+
+All records on file, not limited to the commit window. Counted apart from the commit tags above.
+
+- Records counted: ${counted}
+- Lines that could not be read: ${rejected}
+
+| Rule or lesson | Prevented | Missed | Effectiveness |
+|---|---:|---:|---:|
+${ruleRows.join('\n')}
+`;
+}
+
 function main() {
+  const staleDays = Number(optValue('stale-days', STALE_DAYS));
+  if (!Number.isInteger(staleDays) || staleDays < 1) {
+    process.stderr.write('--stale-days must be a whole number of days, 1 or more\n');
+    process.exitCode = 2;
+    return;
+  }
+  const retirements = process.argv.includes('--propose-retirements') ? proposeRetirements(factoryRoot, { staleDays }).added : null;
   const repos = discoverRepos();
+  const learned = collectLessons(repos);
   const agg = { commitCount: 0, taggedCount: 0, rules: {} };
   for (const r of repos) scanRepo(r, agg);
 
@@ -109,7 +185,9 @@ function main() {
   if (jsonMode) {
     process.stdout.write(JSON.stringify({
       ts: utcStamp(), since, repos_scanned: repos.length, commits_total: agg.commitCount,
-      commits_tagged: agg.taggedCount, rules: rulesData,
+      commits_tagged: agg.taggedCount, rules: rulesData, lessons: learned.lessons,
+      review_records: learned.counted, review_rules: learned.rules, review_lines_rejected: learned.rejected,
+      ...(retirements ? { retirements_proposed: retirements } : {}),
     }) + '\n');
     return;
   }
@@ -118,12 +196,17 @@ function main() {
   appendJsonl(metricsPath, {
     ts: utcStamp(), event: 'outcome_scan', since, repos_scanned: repos.length,
     commits_total: agg.commitCount, commits_tagged: agg.taggedCount, rules_with_data: rulesData.length,
+    lesson_cards: learned.lessons.length, review_records: learned.counted,
     top_rules: byInvocations.slice(0, 5).map((r) => ({ rule: r.rule, invocations: r.invocations, effectiveness: r.effectiveness })),
   });
 
   const cov = agg.commitCount > 0 ? Math.round((agg.taggedCount / agg.commitCount) * 1000) / 10 : 0;
   process.stdout.write(`\n==== Outcome scan (since ${since}) ====\n  Repos scanned : ${repos.length}\n  Commits seen  : ${agg.commitCount}\n  Tagged commits: ${agg.taggedCount} (${cov}% coverage)\n  Rules w/ data : ${rulesData.length}\n`);
   for (const r of byInvocations.slice(0, 10)) process.stdout.write(`    ${r.rule.padEnd(30)}  invocations=${String(r.invocations).padStart(3)}  effectiveness=${r.effectiveness}\n`);
+
+  process.stdout.write(`  Lesson cards  : ${learned.lessons.length}\n  Review records: ${learned.counted}\n`);
+  for (const f of learned.folders) process.stdout.write(`    ${f.project} = ${f.root}\n`);
+  if (retirements) process.stdout.write(`  Retirement cards added to PENDING_APPROVALS.md: ${retirements.map((r) => `${r.decision} (${r.lesson})`).join(', ') || 'none'}\n`);
 
   if (!writeReport) { process.stdout.write('\n(--no-report: docs/factory-effectiveness.md not written)\n'); return; }
 
@@ -152,7 +235,7 @@ ${cov < 5 ? '> **Tag coverage is low.** Effectiveness needs `[rule:]`/`[outcome:
     for (const r of byInvocations) report += `| \`${r.rule}\` | ${r.invocations} | ${r.catches} | ${r.misses} | ${r.effectiveness} |\n`;
   }
   report += `
-
+${lessonSections(learned)}
 ## How to tag commits
 
 Add to the commit body (not the subject):

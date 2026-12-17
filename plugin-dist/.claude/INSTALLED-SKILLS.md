@@ -17,11 +17,12 @@
 > **To add a skill:** create `.claude/skills/<name>/SKILL.md` AND add a `- \`<name>\`` line here.
 > **To remove a skill:** delete both. Keep this list and the directory in lockstep.
 
-## Installed factory skills (24)
+## Installed factory skills (26)
 
 - `architect-probe` — 6-persona pre-build probing protocol (runnable Senior Council)
 - `assume` — short verified-or-assumed table before a build; one batched question for unverified high-impact lines; re-plans only what a correction affects
 - `board` — one board of what is open: milestones with due dates, Now/Next/Later, decisions waiting, a paste-ready start prompt per item
+- `budget` — green/amber/red budget mode from an estimated token count; quality floor for planning, architecture, security and review; handoff and stop at red
 - `start` — one-screen session start: goal, acceptance, scope, open decisions and assumptions; saves the goal only after you agree
 - `case-study-generate` — drafts a project case study from git log + signals + outcomes
 - `checkup` — read-only goal-aware evidence check with one optional reviewed findings record
@@ -31,6 +32,7 @@
 - `half-baked-scan` — stuck-project detector via signal density + sprint staleness
 - `handoff` — reviewed local session context; transfers no execution permission
 - `import-history` — preview factual local Git commit IDs and dates without identities or invented lessons
+- `lesson` — a corrected mistake becomes a card with a rule and a check; counts what each caught or missed and proposes retiring quiet ones
 - `migrate-existing-projects` — one-shot rule refresh across all projects
 - `next` — the owner's standing "what is next" question answered from live evidence: queue, commands and paste prompts per tool, decisions with norms, evidence-backed gaps, tracker updates
 - `preempt-project` — pre-injects project-specific lessons at scaffold/onboard time

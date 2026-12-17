@@ -16,6 +16,20 @@
 |---|---:|---:|---:|---:|
 | _(no observations collected)_ |  |  |  |  |
 
+## Lesson cards
+
+| Project | Lesson | Status | Auto-loaded | Loaded | Prevented | Missed |
+|---|---|---|---|---:|---:|---:|
+| _(no observations collected)_ |  |  |  |  |  |  |
+
+## Review outcome records
+
+Counted from the `OUTCOME` lines a review leaves in `.vibepromptrig/lesson-outcomes.md` (see the `lesson` skill).
+
+| Rule or lesson | Prevented | Missed | Effectiveness |
+|---|---:|---:|---:|
+| _(no observations collected)_ |  |  |  |
+
 ## How to tag commits
 
 Add to the commit body (not the subject):

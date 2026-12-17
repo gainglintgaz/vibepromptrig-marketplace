@@ -76,6 +76,19 @@ dispatcher refuses an inbox file that git tracks.
 
 If you cannot finish, write the same file with `"status":"blocked"` and the reason in `summary`.
 
+## Dead ends
+
+`.vibepromptrig/dead-ends.jsonl` records approaches that failed here, one JSON object per line. A
+paste packet lists the ones that look like the task. Read the file before you start and do not repeat
+a listed approach. When yours fails, append one line (never edit earlier lines, never a secret):
+
+```json
+{"error_signature":"TypeError: x is undefined in list render","approach":"added optional chaining","why_failed":"the list is still empty on first render","commit_base":"<git rev-parse HEAD>","date":"2026-12-08"}
+```
+
+With the scripts: `node "${CLAUDE_PLUGIN_ROOT}/scripts/forge/dead-end.mjs" add --root . --error "..." --approach "..." --why "..."`
+(also `list`, and `match --error "..."`). It removes secret-shaped text and keeps the file out of git.
+
 ## Check an answer
 
 ```

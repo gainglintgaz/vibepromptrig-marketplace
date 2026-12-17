@@ -9,13 +9,17 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { parseBlocks, classifyBlock, parseCard, listCards, splitCard, protectedReasons, defaultBlockers } from '../lib/pending-summary.mjs';
+import { containsSecret, isRealDate } from './state-lib.mjs';
+import { hasSecret } from './relay.mjs';
 
 const USAGE = `usage: forge decide list [--json] [--root <project>]
        forge decide apply "D7a" ["D8: your own answer"] [--root <project>]
        forge decide apply --auto    apply standing preferences and defaults that are due
 Add "always" to an answer to make it a standing preference.`;
 
-class Refused extends Error {}
+class Refused extends Error {
+  constructor(message, code = 'REFUSED') { super(message); this.code = code; }
+}
 
 const readText = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
 const eolOf = (text) => (text.includes('\r\n') ? '\r\n' : '\n');
@@ -107,7 +111,7 @@ export function review(root, today = localDate()) {
   return { ask, answered, others, nextId: `D${Math.max(0, ...used) + 1}` };
 }
 
-function parseAnswers(args) {
+export function parseAnswers(args) {
   const answers = [];
   for (const arg of args) {
     const own = /^\s*(D\d+)\s*:\s*([\s\S]*?)\s*$/i.exec(arg);
@@ -258,6 +262,63 @@ function autoApply(root, today) {
   return resolved;
 }
 
+/** review() without each card's raw file text: what `list --json` and other callers are shown. */
+export function plainReview(result) {
+  const plain = ({ block, loose, ...card }) => card;
+  return { ...result, ask: result.ask.map((x) => ({ ...x, card: plain(x.card) })), answered: result.answered.map((x) => ({ ...x, card: plain(x.card) })) };
+}
+
+// One line of card text: a line break would let a proposal add its own heading, status or default.
+function line(name, value, max = 300) {
+  if (typeof value !== 'string' || !value.trim() || value.length > max || /[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(value)) {
+    throw new Refused(`${name} must be one line of 1-${max} characters`, 'CARD_TEXT');
+  }
+  if (containsSecret(value) || hasSecret(value)) throw new Refused(`${name} looks like it contains a secret; secrets never go into a card`, 'CARD_SECRET');
+  return value.trim();
+}
+
+/**
+ * Add one open card to the queue: the write path for anyone who proposes a decision. A proposed card
+ * carries no default, topic or "Touches:" line on purpose: with no Touches line neither a due date nor
+ * a standing preference can answer it, so a proposer cannot label its own question as safe to skip.
+ */
+export function proposeCard(root, input, today = localDate()) {
+  const question = line('question', input.question, 200);
+  if (!['LOW', 'MEDIUM', 'HIGH', 'URGENT'].includes(input.priority)) throw new Refused('priority must be LOW, MEDIUM, HIGH or URGENT', 'CARD_FIELD');
+  if (!Array.isArray(input.options) || input.options.length < 2 || input.options.length > 8) throw new Refused('a card needs 2-8 options', 'CARD_FIELD');
+  const letters = [...'abcdefgh'].slice(0, input.options.length);
+  const options = input.options.map((o, i) => `- ${letters[i]}) ${line(`option ${letters[i]}`, o)}`);
+  if (!letters.includes(input.recommendation)) throw new Refused('recommendation must be the letter of one of the options', 'CARD_FIELD');
+  if (input.due !== undefined && !isRealDate(input.due)) throw new Refused('due must be a real YYYY-MM-DD date', 'CARD_FIELD');
+  if (input.impact !== undefined && !['low', 'medium', 'high'].includes(input.impact)) throw new Refused('impact must be low, medium or high', 'CARD_FIELD');
+  const fields = [
+    ...(input.due ? [`- Due: ${input.due}`] : []),
+    ...(typeof input.reversible === 'boolean' ? [`- Reversible: ${input.reversible ? 'yes' : 'no'}`] : []),
+    ...(input.impact ? [`- Impact: ${input.impact}`] : []),
+    ...options,
+    `- Norm: ${line('norm', input.norm)}`,
+    `- AI-native: ${line('aiNative', input.aiNative)}`,
+    `- Recommendation: ${input.recommendation}) because ${line('why', input.why)}`,
+    '- Default if no answer by the due date: none',
+  ];
+  return locked(root, () => {
+    const p = paths(root);
+    const queue = readText(p.queue);
+    const waiting = listCards(queue).find((c) => c.open && asked(c.question) === asked(question));
+    if (waiting) throw new Refused(`this question is already waiting as ${waiting.id}`, 'CARD_DUPLICATE');
+    const done = [...readText(p.log).matchAll(/\*\*(D\d+): (.+?)\*\*/g)].find((m) => asked(m[2]) === asked(question));
+    if (done) throw new Refused(`this question was already answered as ${done[1]} in DECISIONS.md`, 'CARD_DUPLICATE');
+    const id = review(root, today).nextId;
+    const block = [`## ${today} -- [${id}] ${question} (${input.priority})`, '', '**Status:** PENDING', ...fields];
+    const [card] = listCards(block.join('\n'));
+    if (!card?.open || card.id !== id || card.problems.length) throw new Refused(`the card would not read back: ${card?.problems.join('; ') || 'not a card'}`, 'CARD_FIELD');
+    const eol = eolOf(queue);
+    const head = (queue || '# PENDING APPROVALS\n').replace(/(\r?\n)*$/, '');
+    writeText(p.queue, `${head}${eol}${eol}${block.join(eol)}${eol}`);
+    return { id, question, status: 'PENDING' };
+  });
+}
+
 function renderList({ ask, answered, others, nextId }, today) {
   const L = [`Open decisions: ${ask.length} (next free id: ${nextId})`];
   for (const { card, match, blockers } of ask) {
@@ -301,8 +362,7 @@ export function main(argv, { today = localDate(), out = (s) => process.stdout.wr
   try {
     if (command === 'list' && !args.length && !auto) {
       const result = review(root, today);
-      const plain = ({ block, loose, ...card }) => card;
-      out(json ? `${JSON.stringify({ ...result, ask: result.ask.map((x) => ({ ...x, card: plain(x.card) })), answered: result.answered.map((x) => ({ ...x, card: plain(x.card) })) }, null, 2)}\n` : renderList(result, today));
+      out(json ? `${JSON.stringify(plainReview(result), null, 2)}\n` : renderList(result, today));
       return 0;
     }
     if (command === 'apply' && (auto ? !args.length : args.length)) {

@@ -270,7 +270,8 @@ After the catalog proposals, always offer one more optional item, **off unless a
 
 - **Session notes (`notes`):** "At the end of each session, VibePromptRig can write `SESSION_DEBRIEF.md`,
   append this session's commits to `CHANGELOG.md`, bump `VERSION.md` if the project has one, and keep a
-  local `.claude/signal-log.jsonl` with short prompt excerpts. Without approval the plugin writes none of
+  local `.claude/signal-log.jsonl` with short prompt excerpts. When a session nears its token budget it can
+  also write a handoff note, `HANDOFF.md`. Without approval the plugin writes none of
   these into your project." Approving writes `.claude/vibepromptrig.json` with `{"session_notes": true}`.
 
 ### Phase 5 -- Approval loop

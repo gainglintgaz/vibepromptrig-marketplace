@@ -162,7 +162,7 @@ export function loadContextManifest(path, options = {}) {
 
 // Intent, path and capability are alternative selectors; risk narrows metadata matches.
 // Mandatory safeguard groups below remain floors regardless of metadata or lifecycle.
-function matchesPath(pattern, path) {
+export function matchesPath(pattern, path) {
   const glob = posix(pattern).toLowerCase();
   let expression = '^';
   for (let index = 0; index < glob.length; index += 1) {

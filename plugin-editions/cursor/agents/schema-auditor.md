@@ -55,7 +55,7 @@ SS4.3 instead), code-only refactors that don't touch schema, projects without a 
 backend (this agent is Supabase-specific -- a different agent will exist for other DBs).
 
 Tier `full` because schema audits are senior-dev concerns. V1 / indie-free projects can ship
-with `forge doctor` alone; schema-auditor is for projects with paying users or regulated data.
+with the factory's doctor check alone; schema-auditor is for projects with paying users or regulated data.
 
 This agent is read-only on the database: it runs SELECT queries, MCP advisors, and `list_*`
 calls. It never executes DDL, never modifies schema, never calls `apply_migration`. Findings
@@ -66,8 +66,8 @@ are surfaced; the project owner decides whether to fix.
 Resolve project context at session start:
 
 - `project_id` arg if supplied; otherwise read in order:
-  1. `projects/<current>/BRIEF.md` -- look for `Supabase project (dev):` line
-  2. `.env.example` -- look for `SUPABASE_PROJECT_REF` or `SUPABASE_URL` (parse subdomain)
+  1. `projects/<current>/BRIEF.md` -- look for the line that names the Supabase dev project
+  2. The example environment file -- look for `SUPABASE_PROJECT_REF` or `SUPABASE_URL` (parse subdomain)
   3. `resolved.dev_project_ref` (the customer's configured default dev project, if any)
   4. If all missing: refuse to proceed and surface to user
 - `depth` arg: `shallow` skips index / orphan / drift checks; `full` runs everything. Default `resolved.depth` (factory default `full`).
@@ -87,14 +87,14 @@ MCP tools used:
 
 Execute in order. Skip steps marked `[depth=full only]` when `depth=shallow`.
 
-1. **Resolve project_id.** Read arg, then BRIEF.md, then `.env.example`, then
+1. **Resolve project_id.** Read arg, then BRIEF.md, then the example environment file, then
    `resolved.dev_project_ref`. If nothing resolves, output `[X] No project_id resolved --
-   pass as --project_id <ref> or set BRIEF.md`. Abort.
+   name the project id or set it in BRIEF.md`. Abort.
 
 2. **Dev-vs-prod self-check.** Per `data-protection.md` SS5.6: confirm the resolved project_id
    matches the dev project listed in BRIEF.md's Token Registry. If it matches the prod entry
-   AND no `--prod` flag was passed in the user's invocation, refuse: `[X] Project ID matches
-   prod project. Re-invoke with --prod flag and explicit user confirmation per SS5.2.` Abort.
+   AND the user did not name production when invoking you, refuse: `[X] Project ID matches
+   prod project. Invoke again naming production, with explicit user confirmation per SS5.2.` Abort.
 
 3. **Table inventory.** Call `list_tables` (schemas=['public']). Capture table names, column
    metadata (for FK detection), and approximate row counts if returned.
@@ -193,7 +193,7 @@ Verdict rules:
   drift that doesn't affect data integrity.
 - **PASS** -- everything clean.
 
-If user passed `--persist`, append a JSON record of the run to `compliance_audit_log` via
+If the user asked to keep a record of the run, append a JSON record of the run to `compliance_audit_log` via
 `execute_sql` INSERT. Schema per `compliance.md` SS7.
 
 ## Failure modes
@@ -202,7 +202,7 @@ If user passed `--persist`, append a JSON record of the run to `compliance_audit
   error: output `[X] Supabase MCP not reachable -- run supabase db inspect manually as fallback
   (supabase inspect db lint / supabase inspect db role-stats)`. Abort with verdict UNKNOWN.
 
-- **Project ID matches prod without --prod flag.** Refuse per SS2 self-check above. Do not
+- **Project ID matches prod without production named.** Refuse per SS2 self-check above. Do not
   proceed silently. Per `data-protection.md` SS5.6 this is non-negotiable.
 
 - **Migrations diverge wildly from live.** If drift detection finds >10 discrepancies, the

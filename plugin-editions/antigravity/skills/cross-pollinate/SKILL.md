@@ -17,7 +17,7 @@ description: "Find bug types and proven patterns that show up in two or more of 
 
 ## What it does
 
-Per CLAUDE.md SS11 (Self-Improvement Loop):
+Per the project instructions SS11 (Self-Improvement Loop):
 - Bug fixed once = note it
 - Bug fixed twice = becomes a project rule
 - **Bug fixed twice across DIFFERENT projects = becomes a global rule**

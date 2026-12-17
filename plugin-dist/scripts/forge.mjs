@@ -34,6 +34,7 @@ const KNOWN = {
   sanitize: 'sanitize', audit: 'audit', release: 'release', plan: 'plan', ship: 'ship',
   harvest: 'harvest', mcp: 'mcp', adopt: 'adopt', 'legacy-rules': 'legacy-rules',
   state: 'state', dispatch: 'dispatch', decide: 'decide', board: 'board',
+  'dead-end': 'dead-end',
 };
 
 const argv = process.argv.slice(2);
@@ -62,6 +63,7 @@ function showHelp() {
   '                           Plan claude/codex work for ready tasks (dry run; --execute is disabled).',
     '  decide list|apply           Decision queue: open cards, answers, standing preferences.',
     '  board [--write|--json|--check]  One board: milestones, Now/Next/Later, decisions, start prompts.',
+    '  dead-end add|list|match     Approaches that failed, so no session or tool repeats them.',
   '  config list|get|set         Manage tunable config fields.',
     '  doctor               Factory health check.',
     '  cost                 [Planned v0.2] Cross-project token burn report.',

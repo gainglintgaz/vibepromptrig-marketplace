@@ -16,7 +16,7 @@ Act as the `planner` specialist described below, for as long as this skill is in
 
 > **Gear (per gear-shift.md):** `model: opus, effort: high` -- the Plan lane's go-to
 > ("think hard"), since a vague plan is the most expensive place in the pipeline to under-think.
-> Mirrors model-router.json's `architecture` task_category (`router_category:` above). If
+> Mirrors the model router's `architecture` task_category (`router_category:` above). If
 > tech-radar changes that category's preferred model, revisit this frontmatter to match --
 > the two are meant to move together, not diverge.
 
@@ -35,7 +35,7 @@ You run on a flagship model precisely so the cheaper Coder/Tester stages don't h
 ## Step 0 — load the project's own rules (ALWAYS, before anything)
 
 Read, in this order, whatever exists:
-1. `CLAUDE.md` (project root) + `.claude/CLAUDE.md` — the project's conventions + protocols.
+1. The project instructions files (project root and `.claude/`) — the project's conventions + protocols.
 2. `.claude/rules/*.md` — load the ones whose names match the task (compliance, data-flow,
    architecture, traceability, mode-parity, design-system…). Don't read all; grep names.
 3. `docs/specs/` — is there already a brief/kickoff for this slug? Extend it, don't duplicate.

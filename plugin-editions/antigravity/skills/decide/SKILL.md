@@ -21,7 +21,7 @@ description: "Keeps one queue of open decisions with options, the norm, a recomm
 
 Create a file only when you first need to write to it, and ask before the first write into a project that has none of them.
 
-If the project has the `forge decide` command, use it (`forge decide list`, `forge decide apply "D7a"`, `forge decide apply --auto`) instead of editing by hand. The steps below are the same.
+If the project has the factory's decide command, use it to list cards and apply answers instead of editing by hand. The steps below are the same.
 
 ## The card
 
@@ -97,6 +97,6 @@ Print each open card in full, then the answers that standing preferences or due 
    Copy the option's full text; use `Kind: own words` for an answer that is not one of the options.
 4. Remove the card from `PENDING_APPROVALS.md`. Leave every other section as it was.
 
-Apply one answer set at a time. `forge decide apply` holds `PENDING_APPROVALS.md.lock` while it writes; if a stopped run left that file behind, check that no other run is active, then delete it.
+Apply one answer set at a time. The decide command holds `PENDING_APPROVALS.md.lock` while it writes; if a stopped run left that file behind, check that no other run is active, then delete it.
 
 A card records a choice. Doing what was chosen still needs the usual permission for that action.

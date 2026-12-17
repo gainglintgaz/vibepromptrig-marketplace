@@ -17,7 +17,7 @@ description: "Find project rules that were never used or not edited in over six 
 
 - `docs/rules-reference/factory/**/*.md` -- all current factory rules (plus the project's own `.claude/rules/*.md` if scanning a project)
 - `docs/factory-effectiveness.md` -- per-rule invocation counts (from outcome-tracker). Optional: it exists only after measurements were generated. If it is absent, judge by edit age and references alone and say that invocation counts are unavailable.
-- `git log --since='6 months ago' -- docs/rules-reference/factory/ .claude/rules/` -- rule edit cadence (the factory corpus moved out of `.claude/rules/` in Context V2 Delivery 3; include both paths so pre-move history counts)
+- The git history of the last 6 months for docs/rules-reference/factory/ and .claude/rules/ -- rule edit cadence (the factory corpus moved out of `.claude/rules/` in Context V2 Delivery 3; include both paths so pre-move history counts)
 - `factory_metrics.jsonl` -- last 30 days of outcome_scan events
 
 ## Detection criteria
@@ -25,9 +25,9 @@ description: "Find project rules that were never used or not edited in over six 
 A rule is a DECAY CANDIDATE if all of:
 
 1. **Zero invocations** in last 90 days per `factory-effectiveness.md`
-2. **No edits** in last 6 months (per `git log` on the rule file)
+2. **No edits** in last 6 months (per the rule file's git history)
 3. **Not referenced** in any of:
-   - `CLAUDE.md` SS15 auto-loaded rules list
+   - The project instructions SS15 auto-loaded rules list
    - Other rules' `See also:` or `citations`
    - Any vertical pack's `rules/` directory
    - Any skill or agent definition
@@ -54,7 +54,7 @@ for each rule_file:
 ### Step 2: Cross-reference
 
 For each rule:
-- Grep `CLAUDE.md` for the rule's basename
+- Grep the project instructions file for the rule's basename
 - Grep other rules in `docs/rules-reference/factory/**/*.md` for the basename
 - Grep `scripts/templates/packs/**/rules/` for the basename
 - Grep `.claude/agents/*.md` and `.claude/skills/**/SKILL.md` for the basename

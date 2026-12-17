@@ -8,6 +8,13 @@
 // stdout) when budget thresholds are crossed. Fires on UserPromptSubmit (incremental warning) AND
 // Stop (session summary). Read-only on transcript.
 //
+// Budget mode (5.4.0): the same percentage puts the session in a stage -- green, amber (from 80%) or
+// red (from 95%); profile budget_amber_pct / budget_red_pct or model-router.json budget_mode change
+// the thresholds. At red a handoff note is written (redacted, only with project consent). Two extra
+// commands, never used by the hook wiring: `route <task-type> --stage <s> [--current <model>]` and
+// `delivery --stage <s> [--verified <commit>]`. Every figure is an ESTIMATE from the transcript; this
+// script cannot see the host's own usage limit. The .ps1 twin has no budget mode.
+//
 // Port contract (P2, T2): dependency-free (Node stdlib), Node>=18, ESM. FAIL-OPEN -- never throws,
 // never exits non-zero (a crash on every prompt/stop would block the user). Exactly ONE heartbeat row
 // per invocation via finishHook (or zero on plugin-copy deferral). Profile + metrics paths resolve
@@ -26,14 +33,45 @@
 //   - UserPromptSubmit: emit the budget notices byte-for-byte. Stop: append the session_summary row.
 
 import { stateConfigPath } from '../forge/state-templates.mjs';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, writeSync, mkdirSync, lstatSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import process from 'node:process';
-import { readStdin, parseJsonSafe, appendJsonl, utcStamp, resolveFactoryRoot, finishHook } from './hook-lib.mjs';
+import { readStdin, parseJsonSafe, appendJsonl, utcStamp, resolveFactoryRoot, finishHook, projectWritesAllowed } from './hook-lib.mjs';
 
 const HOOK_NAME = 'session-budget-tracker';
 const scriptDir = dirname(fileURLToPath(import.meta.url));
+const routerPath = join(scriptDir, '..', '..', '.claude', 'model-router.json');
+
+// ---- Budget mode ----
+const STAGES = ['green', 'amber', 'red'];
+const DEFAULT_AMBER_PCT = 80;
+const DEFAULT_RED_PCT = 95;
+// The quality floor. Held in code so no router file, profile or flag can lower it: the router file
+// may protect MORE task types, never fewer.
+const PROTECTED_TASK_TYPES = ['planning', 'architecture', 'security', 'review'];
+const FLOOR_CATEGORY = 'architecture';
+const NOTE_MARKER = /^<!-- vpr-budget-handoff session=(\S*) sha256=([0-9a-f]{64}) -->\r?\n([\s\S]*)$/;
+// Shape-based screening. It lowers the risk of a leak; it does not prove a note is safe to share.
+const REDACTIONS = [
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[redacted]'],
+  [/\b(?:sk|rk|pk)[-_][A-Za-z0-9_-]{16,}/g, '[redacted]'],
+  [/\b(?:xai-|sbp_|sb_secret_|gh[pousr]_|github_pat_|glpat-|npm_|xox[baprs]-)[A-Za-z0-9_-]{10,}/g, '[redacted]'],
+  [/\b(?:AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})/g, '[redacted]'],
+  [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}/g, '[redacted]'],
+  [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1[redacted]'],
+  [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[redacted]@'],
+  [/((?:secret|password|passwd|pwd|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_]*["']?\s*[:=]\s*["']?)[^\s"',;]{6,}/gi, '$1[redacted]'],
+  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted]'],
+  [/(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\\/\s"'`]+/gi, '<HOME>'],
+];
+
+// Command mode. The hook wiring passes no arguments, so a hook run never takes this path.
+if (process.argv[2] === 'route') process.exit(routeCommand(process.argv.slice(3)));
+if (process.argv[2] === 'delivery') process.exit(deliveryCommand(process.argv.slice(3)));
 
 // HEARTBEAT guard: a plugin-dist copy running inside a factory session defers to the repo-local copy.
 const { factoryRoot, defer } = resolveFactoryRoot(scriptDir);
@@ -127,6 +165,7 @@ try {
   let tokensCacheRead = 0; // cache re-reads -- tracked for the cost line, EXCLUDED from the budget total
   let toolCalls = 0;
   let model = null;
+  let modelInUse = null; // the LAST plain model id seen: the one the session is on now
   let turnCount = 0;
 
   if (transcript && existsSync(transcript)) {
@@ -161,6 +200,9 @@ try {
         } else if (msg.model && !model) {
           model = String(msg.model);
         }
+        // Only a plain id goes into the printed route command (no "<synthetic>", no shell characters).
+        const turnModel = String(msg.message?.model ?? msg.model ?? '');
+        if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(turnModel)) modelInUse = turnModel;
 
         // Count tool_use blocks.
         let c = null;
@@ -278,6 +320,17 @@ try {
       (tokensCacheRead / 1000000.0) * (costPerMIn * 0.1)
   );
 
+  // ---- Budget mode stage (session only; a zero budget turns it off) ----
+  const mode = readJsonFile(routerPath)?.budget_mode || {};
+  let amberPct = resolveBudgetField(activeProfile, 'budget_amber_pct', toInt(mode.amber_pct ?? DEFAULT_AMBER_PCT));
+  let redPct = resolveBudgetField(activeProfile, 'budget_red_pct', toInt(mode.red_pct ?? DEFAULT_RED_PCT));
+  if (!(amberPct > 0 && redPct > amberPct)) [amberPct, redPct] = [DEFAULT_AMBER_PCT, DEFAULT_RED_PCT];
+  const stage = budgetTokens <= 0 || pctUsed < amberPct ? 'green' : pctUsed < redPct ? 'amber' : 'red';
+  // Red writes the handoff on either event: a long unattended run gets no further prompt, only a Stop.
+  const handoff = stage === 'red' && (event === 'UserPromptSubmit' || event === 'Stop')
+    ? writeHandoff({ sessionId, total, budgetTokens, pctUsed }, hook.cwd)
+    : '';
+
   // ---- Budget guard (G1): warn at 80%, LOUD at 100%+, for SESSION and MONTHLY. UserPromptSubmit only.
   // NEVER hard-blocks (a blocking UserPromptSubmit hook would stop the user mid-thought). The router's
   // assertWithinBudget hard-stop is the right place for a true STOP (automated dispatch).
@@ -294,6 +347,12 @@ try {
       } else if (monthlyPct >= 80) {
         notes.push(`[MONTHLY 80%] Month-to-date at ${fmtNum(monthlyPct)}% of the '${profileName}' monthly budget (${monthlyBudget} tokens).`);
       }
+    }
+    const self = fileURLToPath(import.meta.url);
+    if (stage === 'amber') {
+      notes.push(`[BUDGET STAGE: AMBER] Estimated ${fmtNum(pctUsed)}% of the session budget (amber from ${amberPct}%, red from ${redPct}%). Read narrowly, run targeted tests, and use a cheaper model only for mechanical work. Planning, architecture, security and review keep their model. Check a model choice with: node "${self}" route <task-type> --stage amber --current ${modelInUse || '<model>'}`);
+    } else if (stage === 'red') {
+      notes.push(`[BUDGET STAGE: RED] Estimated ${fmtNum(pctUsed)}% of the session budget (red from ${redPct}%). Finish the current step, then stop. Do not commit, push, open a pull request, merge, deploy or publish unless the full check already passed on this exact commit (confirm with: node "${self}" delivery --stage red --verified <commit>). ${handoff}`);
     }
     if (notes.length > 0) {
       // Write-Output "" then each note: PowerShell Write-Output emits one line per call (a newline per
@@ -336,6 +395,188 @@ try {
 finishHook(factoryRoot, HOOK_NAME, 0);
 
 // ---- Helpers ----
+
+function gitOut(args, cwd) {
+  try {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 3000, windowsHide: true });
+    return r.status === 0 ? String(r.stdout || '').replace(/\s+$/, '') : null;
+  } catch { return null; }
+}
+
+// The project the session opened (it may be a subfolder of a larger repository). Consent and the
+// note live here; git commands run from here still read the whole repository.
+function sessionProjectDir(hookCwd) {
+  for (const d of [process.env.CLAUDE_PROJECT_DIR, hookCwd]) if (d && existsSync(String(d))) return String(d);
+  return process.cwd();
+}
+
+// Uncommitted paths, without the handoff note itself. null = git could not answer.
+function changedFiles(dir) {
+  const out = gitOut(['status', '--porcelain', '--untracked-files=all'], dir);
+  if (out === null) return null;
+  // Porcelain paths are relative to the repository root; the note sits in the project folder.
+  const prefix = (gitOut(['rev-parse', '--show-prefix'], dir) || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const note = new RegExp(`^\\?\\? ${prefix}(?:\\.vibepromptrig\\/)?HANDOFF\\.md$`);
+  return out.split('\n').filter(Boolean).filter((l) => !note.test(l));
+}
+
+function redact(text) {
+  const home = homedir();
+  let out = home.length > 3 ? String(text).split(home).join('<HOME>') : String(text);
+  for (const [pattern, replacement] of REDACTIONS) out = out.replace(pattern, replacement);
+  return out;
+}
+
+// Facts a script can read. No conversation text goes into the note.
+function handoffBody(root, { total, budgetTokens, pctUsed }) {
+  const changed = changedFiles(root);
+  const commits = gitOut(['log', '-5', '--pretty=format:- %h %s'], root);
+  const shown = (changed || []).slice(0, 30).map((l) => `  - ${l.trim()}`);
+  if (changed && changed.length > shown.length) shown.push(`  - and ${changed.length - shown.length} more`);
+  return redact([
+    '# Handoff: budget mode reached red',
+    '',
+    `Written ${utcStamp()} by the budget hook. Resume from here in a new session.`,
+    `Token use is an estimate from the transcript: ${total} of ${budgetTokens} configured (${fmtNum(pctUsed)}%). It is not the host's usage limit.`,
+    '',
+    '## Not verified',
+    '',
+    'The hook ran no test, build or review. Treat the work below as unverified until the full check passes',
+    'on the committed result. Do not push, open a pull request, merge, deploy or publish it before that.',
+    '',
+    '## State',
+    '',
+    `- Branch: ${gitOut(['branch', '--show-current'], root) || 'unknown'}`,
+    changed === null ? '- Uncommitted files: unknown (git did not answer)' : `- Uncommitted files: ${changed.length}`,
+    ...shown,
+    '',
+    '## Recent commits',
+    '',
+    commits || '- none readable',
+    '',
+    '## Fill in before stopping',
+    '',
+    '- Goal:',
+    '- Done, with the command and result that prove it:',
+    '- Not done:',
+    '- Next step:',
+    '',
+    'Permissions given in the old session do not carry over.',
+    '',
+  ].join('\n'));
+}
+
+// Write the note without destroying anyone's text: a file is replaced only while it is still exactly
+// what this hook wrote (the marker carries a hash of the body). Returns the sentence for the notice.
+function writeHandoff(figures, hookCwd) {
+  try {
+    const root = sessionProjectDir(hookCwd);
+    if (!projectWritesAllowed(scriptDir, root)) {
+      return 'Handoff note not written: this project has not opted in to session notes. Put the handoff in your reply instead.';
+    }
+    const session = String(figures.sessionId).replace(/[^A-Za-z0-9_.-]/g, '');
+    const body = handoffBody(root, figures);
+    const sha = (text) => createHash('sha256').update(text).digest('hex');
+    const content = `<!-- vpr-budget-handoff session=${session} sha256=${sha(body)} -->\n${body}`;
+    for (const rel of ['HANDOFF.md', '.vibepromptrig/HANDOFF.md']) {
+      const target = join(root, rel);
+      const folder = dirname(target);
+      if (rel !== 'HANDOFF.md' && existsSync(folder) && !lstatSync(folder).isDirectory()) continue; // never write through a link
+      const info = lstatSync(target, { throwIfNoEntry: false });
+      if (info) {
+        if (!info.isFile()) continue;
+        const own = readFileSync(target, 'utf8').match(NOTE_MARKER);
+        if (!own) continue;
+        if (sha(own[3]) !== own[2]) {
+          if (own[1] === session) return `Handoff note kept as edited: ${rel}.`;
+          continue;
+        }
+      }
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(target, content, info ? undefined : { flag: 'wx' });
+      return `Handoff note written: ${rel}. Fill in its last section.`;
+    }
+    return 'Handoff note not written: HANDOFF.md holds other text. Write the handoff yourself.';
+  } catch {
+    return 'Handoff note not written: the file could not be saved. Write the handoff yourself.';
+  }
+}
+
+function flagsOf(args) {
+  const flags = { positional: [] };
+  for (let i = 0; i < args.length; i++) {
+    if (args[i].startsWith('--')) flags[args[i].slice(2)] = args[++i] ?? '';
+    else flags.positional.push(args[i]);
+  }
+  return flags;
+}
+
+// A model id, a family alias (haiku, sonnet, ...) or a dated id -> its catalog price, or null.
+function priceOf(models, name) {
+  const wanted = String(name).toLowerCase();
+  const ids = Object.keys(models);
+  const id = ids.find((k) => k === wanted)
+    || ids.find((k) => models[k].status !== 'legacy' && k.startsWith(`claude-${wanted}-`))
+    || ids.filter((k) => wanted.startsWith(`${k}-`)).sort((a, b) => b.length - a.length)[0];
+  const price = id ? Number(models[id].in_usd_mtok) + Number(models[id].out_usd_mtok) : NaN;
+  return Number.isFinite(price) ? price : null;
+}
+
+function routeTask(router, type, stage, current) {
+  const categories = router?.task_categories || {};
+  const pick = (c) => (Object.hasOwn(categories, c) ? categories[c]?.preferred?.[0] : undefined);
+  const mode = router?.budget_mode || {};
+  const isProtected = PROTECTED_TASK_TYPES.includes(type)
+    || (Array.isArray(mode.protected_task_types) && mode.protected_task_types.includes(type));
+  const answer = (model, category, cheaper, reason) =>
+    ({ task_type: type, stage, model: model ?? null, category, protected: isProtected, cheaper_allowed: cheaper, reason });
+
+  if (!isProtected) {
+    const economy = Object.hasOwn(mode.economy_task_types || {}, type) ? mode.economy_task_types[type] : null;
+    const category = economy ? (stage === 'green' ? economy.normal : economy.economy) : type;
+    if (pick(category)) {
+      const cheaper = Boolean(economy) && stage !== 'green';
+      return answer(pick(category), category, cheaper, cheaper ? 'mechanical work may use the cheaper model' : 'budget mode does not change this choice');
+    }
+  }
+  const floor = pick(FLOOR_CATEGORY);
+  const models = router?.models || {};
+  // Keep the model already in use unless it is KNOWN to be cheaper than the floor.
+  const currentPrice = current ? priceOf(models, current) : null;
+  const floorPrice = floor ? priceOf(models, floor) : null;
+  const keep = current && !(currentPrice !== null && floorPrice !== null && currentPrice < floorPrice);
+  const reason = !floor ? 'router file unreadable: keep a strong model'
+    : isProtected ? 'quality floor: never a cheaper model' : 'unknown task type: treated like protected work';
+  return answer(keep ? current : floor, FLOOR_CATEGORY, false, reason);
+}
+
+function routeCommand(args) {
+  const { positional, stage, current } = flagsOf(args);
+  const type = positional[0];
+  if (!type || !STAGES.includes(stage)) {
+    writeSync(2, 'usage: session-budget-tracker.mjs route <task-type> --stage green|amber|red [--current <model>]\n');
+    return 2;
+  }
+  writeSync(1, `${JSON.stringify(routeTask(readJsonFile(routerPath), type, stage, current))}\n`);
+  return 0;
+}
+
+// Red-stage delivery stop. --verified is the caller's statement that the full check passed on that
+// commit; this command checks that the statement is about the current commit and a clean tree.
+function deliveryCommand(args) {
+  const { stage, verified = '' } = flagsOf(args);
+  const say = (code, text) => { writeSync(1, `${code ? 'STOP' : 'OK'}: ${text}\n`); return code; };
+  if (!STAGES.includes(stage)) return say(1, 'name the stage with --stage green|amber|red.');
+  if (stage !== 'red') return say(0, `stage ${stage}. The full check still runs before delivery.`);
+  const root = sessionProjectDir();
+  const headSha = gitOut(['rev-parse', 'HEAD'], root);
+  if (!headSha || !/^[0-9a-f]{7,40}$/i.test(verified) || !headSha.startsWith(verified.toLowerCase())) {
+    return say(1, 'red stage and no full check stated for the current commit. Write the handoff and stop.');
+  }
+  const changed = changedFiles(root);
+  if (changed === null || changed.length > 0) return say(1, 'files changed after that commit, so it is not what was checked. Write the handoff and stop.');
+  return say(0, 'the stated check covers the current commit. Delivery still needs its usual permission.');
+}
 
 // e.tokens_total -as [int] / -as [double] yield $null on non-numeric; mirror with null-on-NaN.
 function asIntOrNull(x) {

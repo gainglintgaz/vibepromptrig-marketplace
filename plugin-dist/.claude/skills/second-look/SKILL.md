@@ -1,6 +1,6 @@
 ---
 name: second-look
-description: After a review FAIL/HOLD, or after one repair of the same cause already failed, writes read-only outside-diagnosis prompts for 2+ different tools (grok, antigravity, claude, codex) plus a COMPARE.md to reconcile their answers. Rotates tools so one model's blind spot is not repeated. Writes prompts only; dispatches nothing.
+description: After a review FAIL/HOLD, or after one repair of the same cause already failed, writes read-only outside-diagnosis prompts for 2+ different tools (grok, antigravity, claude, codex) plus a COMPARE.md to reconcile their answers. Rotates tools so one model's blind spot is not repeated. Writes prompts only; dispatches nothing. Also holds W2/W3 work until a second model or an owner waiver is on record.
 allowed-tools:
   - Read
   - Glob
@@ -84,3 +84,78 @@ read-only outside diagnosis that asked "trace the path and explain why the tests
    and which tools to paste each prompt into. Dispatch
    nothing and change no source. After the answers arrive, fill the "Verified by me" column by
    re-reading each cited line with `git show <review sha>:<path>` before any repair starts.
+
+## Second-model verdict before W2 or W3 work is done
+
+W2 means sign-in, database schema, AI output, sensitive data or a change that cuts across the project.
+W3 means production, destructive or regulated release work. Neither is done until a **different model**
+from the one that did the work has reviewed the exact commit, or the owner has written an explicit
+waiver. Do this without waiting to be asked. It needs no failing review and no `review_path`.
+
+1. Write a read-only review prompt for the second model. Give it the commit SHA, the diff and the done
+   criteria, not your own conclusion. This skill dispatches nothing by itself: ask the owner to paste
+   the prompt, or hand it to a second-model review step your tool is already allowed to run.
+2. Save its answer as a verdict file with your other evidence files (a folder git ignores). Copy the
+   verdict and its reasoning from what the second model wrote. Never write a verdict for it.
+
+   ```json
+   {
+     "kind": "second-model-review",
+     "scope_id": "<scope id>",
+     "reviewed_commit_sha": "<40-character commit SHA>",
+     "author_model": "model that wrote the change",
+     "reviewer_model": "different model that reviewed it",
+     "verdict": "hold",
+     "reviewed_at": "2026-01-05T14:00:00Z",
+     "author_hypothesis": "The retry is safe because the insert is idempotent.",
+     "reviewer_hypothesis": "A second retry writes a duplicate row.",
+     "reproduce": "node --test tests/retry.test.mjs"
+   }
+   ```
+
+   `verdict` is `pass` or `hold`. A `hold` needs the last three lines; a `pass` may leave them out.
+3. **On a hold, the two models disagree.** Draft a Decision Card in `PENDING_APPROVALS.md` in the
+   `decide` skill's card format, and ask before the first write into a project without that file:
+
+   ```text
+   ## <date> -- [D<n>] Two models disagree on <scope id>: whose reading is right? (HIGH)
+
+   **Status:** PENDING
+   - Due: <date>
+   - Reversible: no
+   - Impact: high
+   - Touches: none
+   - Topic: review-disagreement-<scope id>-<first 12 characters of the SHA>
+   - a) the reviewer is right (<model>): <its hypothesis> -- repair before the work is done
+   - b) the author is right (<model>): <its hypothesis> -- record an owner waiver, then finish
+   - Reproduce: `<one command that shows which reading holds>`
+   - Norm: independent review before delivery; a disagreement is settled by a check anyone can repeat, not by which side argues better.
+   - AI-native: each model states one testable reading; you run one command and choose.
+   - Recommendation: a) because a hold stands until the check shows it is wrong.
+   - Default if no answer by the due date: none
+   ```
+
+   One command, on one line. Never apply a default to this card.
+4. **Owner waiver.** Only the owner can waive. When the owner does, in their own words, record them:
+
+   ```json
+   {
+     "kind": "owner-waiver",
+     "scope_id": "<scope id>",
+     "waived_commit_sha": "<40-character commit SHA>",
+     "owner_statement": "I waive the second-model review for this change.",
+     "source": "where the owner wrote it: a decision card, message or review link",
+     "recorded_at": "2026-01-05T15:00:00Z"
+   }
+   ```
+
+   Silence, a general "go ahead" or an approval of something else is not a waiver. Never draft the
+   owner's words for them.
+5. **Report.** Say `Independent review: <reviewer model>, pass or hold` or `owner waiver: <source>`.
+   With neither, say the work is not done and what is missing. A new commit needs a new verdict.
+
+If the project has the completion tools (`tools/` or `scripts/completion/`), they enforce this: the
+receipt generator takes `--risk W2 --review-file <verdict file>` or `--waiver-file <waiver file>` and
+refuses without one, and `review-gate.mjs card <verdict file> --write` adds the card for you.
+Without them, follow the steps above by hand. Either way these records show what was written down;
+they cannot prove who the reviewer or the owner was.

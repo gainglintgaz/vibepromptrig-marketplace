@@ -1,23 +1,26 @@
 #!/usr/bin/env node
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import { DEFAULT_LEDGER, parseLedger, taskMatches, unverified } from './assumption-ledger.mjs';
+import { GATE_MESSAGES, RISK_CLASSES, draftDisagreementCard, reviewGate } from './review-gate.mjs';
 
 function parse(argv) {
-  const allowed = new Set(['--scope', '--desc', '--env', '--source-sha', '--work-author', '--criteria-file', '--commands-file', '--gaps-file', '--production-file', '--assumptions-file', '--output', '--root']);
+  const allowed = new Set(['--scope', '--desc', '--env', '--source-sha', '--work-author', '--criteria-file', '--commands-file', '--gaps-file', '--production-file', '--assumptions-file', '--risk', '--review-file', '--waiver-file', '--output', '--root']);
   const result = {};
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i], value = argv[i + 1];
     if (!allowed.has(key) || !value || value.startsWith('--')) throw new Error(`unsupported or incomplete argument: ${key ?? '(missing)'}`);
     result[key.slice(2)] = value;
   }
-  for (const key of ['scope', 'desc', 'env', 'source-sha', 'work-author', 'criteria-file', 'commands-file', 'gaps-file', 'output']) {
+  for (const key of ['scope', 'desc', 'env', 'source-sha', 'work-author', 'risk', 'criteria-file', 'commands-file', 'gaps-file', 'output']) {
     if (!result[key]) throw new Error(`--${key} is required; the generator never invents release evidence`);
   }
   if (!['local', 'ci', 'staging', 'production'].includes(result.env)) throw new Error('--env must be exactly local, ci, staging, or production');
+  if (!RISK_CLASSES.includes(result.risk)) throw new Error('--risk must be exactly W0, W1, W2, or W3');
   if (result.env === 'production' && !result['production-file']) throw new Error('--production-file is required for production evidence manifests');
   return result;
 }
@@ -53,6 +56,22 @@ try {
   const parsed = ledger ? parseLedger(readFileSync(safePath(root, ledger, '--assumptions-file'), 'utf8')) : null;
   // A ledger left over from another task is still listed, but the manifest says it did not match.
   const matched = parsed ? taskMatches(parsed.task, args.scope, args.desc) : false;
+  // The second-model verdict and the owner waiver stay separate files, bound here by digest.
+  const bound = (file, label) => {
+    if (!file) return null;
+    const full = safePath(root, file, label), bytes = readFileSync(full);
+    return { record: JSON.parse(bytes.toString('utf8')), ref: { path: relative(root, full).split(sep).join('/'), sha256: createHash('sha256').update(bytes).digest('hex') } };
+  };
+  const review = bound(args['review-file'], '--review-file');
+  const waiver = bound(args['waiver-file'], '--waiver-file');
+  const gate = reviewGate({ riskClass: args.risk, sha: args['source-sha'], scope: args.scope, workAuthor: args['work-author'], verdict: review?.record, waiver: waiver?.record });
+  if (!gate.ok) {
+    if (gate.reason === 'SECOND_REVIEW_HELD') {
+      console.log(draftDisagreementCard({ id: 'D?', date: new Date().toISOString().slice(0, 10), record: review.record }));
+      console.log(`Draft only. Number it and add it to PENDING_APPROVALS.md: review-gate.mjs card ${args['review-file']} --write`);
+    }
+    throw new Error(GATE_MESSAGES[gate.reason]);
+  }
   const created = new Date();
   const receipt = {
     schema_version: 3,
@@ -60,6 +79,7 @@ try {
     scope_description: args.desc,
     source_commit_sha: args['source-sha'],
     environment: args.env,
+    risk_class: args.risk,
     work_author_id: args['work-author'],
     created_at: created.toISOString(),
     expires_at: new Date(created.getTime() + 7 * 24 * 60 * 60_000).toISOString(),
@@ -67,6 +87,8 @@ try {
     verification_records: readJson(args['commands-file'], '--commands-file'),
     known_gaps: readJson(args['gaps-file'], '--gaps-file'),
     ...(parsed ? { unverified_assumptions: unverified(parsed), assumption_ledger: { task: parsed.task, task_matched: matched } } : {}),
+    ...(review ? { second_model_review: review.ref } : {}),
+    ...(waiver ? { owner_waiver: waiver.ref } : {}),
     ...(args['production-file'] ? { production_verification: readJson(args['production-file'], '--production-file') } : {}),
   };
   mkdirSync(dirname(destination), { recursive: true });

@@ -72,7 +72,7 @@ every model call this agent makes is a `route()` call shaped like
 
 ```
 route({
-  taskCategory: "agent_dispatch",      // this agent's category in model-router.json
+  taskCategory: "agent_dispatch",      // this agent's category in the model router
   prompt: <the analysis prompt>,
   resolvedConfig: <the resolved config from resolve-config.ps1>,  // hashed for A8 provenance
   providerPrefs: <customer .forge/provider-prefs.json task_categories, if any>,
@@ -83,12 +83,12 @@ route({
 ```
 
 The router resolves the provider+model per task-category (customer prefs FIRST, then
-`model-router.json`), enforces the budget hard-stop BEFORE dispatch (A9 -- refuses to run
+the model router), enforces the budget hard-stop BEFORE dispatch (A9 -- refuses to run
 rather than overrun), dispatches to the live Anthropic provider (key from
 `ANTHROPIC_API_KEY` env only, A10), and logs `event=ai_call` to `factory_metrics.jsonl`
 with the resolved-config SHA-256 hash + provider + model + tokens + cost (A8). Non-Anthropic
 providers throw "not enabled in v5.0" -- there is NO silent fallback (A4). Do not bypass the
-router; do not embed model names in this prompt (they live in `model-router.json`).
+router; do not embed model names in this prompt (they live in the model router).
 
 ## Input sources
 
@@ -134,7 +134,7 @@ per_project_counts = {}
 for each signal entry:
   project = entry.project
   for each signal_type in entry.signals:
-    per_project_counts[project][signal_type]++
+    per_project_counts[project, signal_type] += 1
 ```
 
 ## Pattern detection (the core analysis)

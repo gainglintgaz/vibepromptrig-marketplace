@@ -110,4 +110,4 @@ PREEMPT-PROJECT -- [project name]
 - If neither signal logs nor a lessons file exists (for example outside the full VibePromptRig edition), use the git history of the explicitly configured projects instead: subjects of revert and fix commits, grouped by theme. If there is no history at all, write a short file of general warnings for the vertical and label it "general, not measured".
 - Only quote from existing prompt_excerpts (already PII-scrubbed by the classifier). Never reconstruct prompts.
 - Keep each warning under 150 words total. Dense and actionable > comprehensive and verbose.
-- The SessionStart hook will surface this file automatically at session start via session-start-check.ps1.
+- In the full edition, the session-start check surfaces this file automatically.

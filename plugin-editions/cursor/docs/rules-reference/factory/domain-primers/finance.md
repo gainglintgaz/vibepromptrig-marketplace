@@ -51,7 +51,7 @@ Every architect-probe pass for a finance feature MUST surface answers to ALL of 
 
 ### Production data protection
 
-- [ ] Two Supabase projects: `<project>-dev` and `<project>-prod` (per CLAUDE.md SS5)
+- [ ] Two Supabase projects: `<project>-dev` and `<project>-prod` (per project instructions SS5)
 - [ ] PITR on Pro tier + daily off-platform pg_dump to B2/S3
 - [ ] Restore drill quarterly (per `data-protection.md`)
 - [ ] Pre-commit hook blocks destructive SQL without `[approved-destructive]`
@@ -150,4 +150,4 @@ When this primer is loaded, the architect-probe automatically adds checklist ite
 - `privacy.md` (PII boundaries)
 - `aggregate-design.md` (cohort floors)
 - `two-way-traceability.md` (drill-down spec)
-- `secrets-handling.md` (token rotation, .env discipline)
+- `secrets-handling.md` (token rotation, environment-file discipline)

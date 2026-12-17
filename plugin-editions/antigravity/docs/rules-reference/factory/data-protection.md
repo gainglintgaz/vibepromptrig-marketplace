@@ -39,7 +39,7 @@ Each of these is a real failure mode in 2026. Mitigations below are non-negotiab
 
 - AI agents work on `dev` by default. Prod requires user manual flag.
 - Migrations applied to dev → tested → promoted to prod via PR review.
-- Production tokens NEVER stored in agent-accessible `.env` files in dev worktrees.
+- Production tokens NEVER stored in agent-accessible environment files in dev worktrees.
 
 ### §2.2 Two independent backup paths
 
@@ -106,7 +106,7 @@ Rotate any token an LLM has seen the value of:
 
 ### §4.1 Pre-commit hook (every project with the `.githooks` pack installed)
 
-> **Scope:** this hook lives in the tracked `.githooks` pack and fires only where a project has wired `core.hooksPath` to `.githooks` -- installed by `scaffold-new-project.ps1` / `onboard-existing-project.ps1 -Force` / `/setup`'s `hook-precommit-gates`, and NOT by a plugin update. Where the hook is absent, the surviving Tier-2 control is the §4.2 AI-side confirmation gate (the agent must diff + surface destructive ops + wait for explicit confirmation before any `apply_migration`).
+> **Scope:** this hook lives in the tracked `.githooks` pack and fires only where a project has wired `core.hooksPath` to `.githooks` -- set up by the factory's scaffold, onboarding or setup steps, and NOT by updating the plugin. Where the hook is absent, the surviving Tier-2 control is the §4.2 AI-side confirmation gate (the agent must diff + surface destructive ops + wait for explicit confirmation before any `apply_migration`).
 
 Block commits whose SQL files in `supabase/migrations/` contain any of:
 
@@ -215,14 +215,9 @@ If you find a component that displays fake/hardcoded data:
 
 ### §6.3 Tripwire (in every project that has the `.githooks` pack installed)
 
-> **Scope:** same install dependency as §4.1 -- this tripwire fires only where the `.githooks` pack is wired (scaffold/onboard/`/setup`, not a plugin update). Where it is absent, the surviving process rule is §6.1 itself (never delete a user-facing component without explicit user approval logged in the commit body) -- a Tier-2 expectation the agent honors regardless of the hook.
+> **Scope:** same install dependency as §4.1 -- this tripwire fires only where the `.githooks` pack is wired (scaffold, onboarding or setup; updating the plugin does not wire it). Where it is absent, the surviving process rule is §6.1 itself (never delete a user-facing component without explicit user approval logged in the commit body) -- a Tier-2 expectation the agent honors regardless of the hook.
 
-```bash
-# Block commits that delete files in user-facing dirs without approval flag
-git diff --cached --diff-filter=D --name-only | grep -E "src/(features|components|pages)/" \
-  && grep -q "\[approved-deletion\]" "$(git rev-parse --show-toplevel)/.git/COMMIT_EDITMSG" \
-  || (echo "Component deletion requires [approved-deletion] flag in commit body"; exit 1)
-```
+The hook refuses a commit that deletes files under `src/features/`, `src/components/` or `src/pages/` unless the commit message contains `[approved-deletion]`, and says "Component deletion requires [approved-deletion] flag in commit body".
 
 ### §6.4 Lesson context
 
@@ -242,7 +237,7 @@ April 2026: AI agent identified 22 components on Example Finance App as "fake" (
 - Production secrets never mounted into agent worktree during dev
 
 **Eval queue (2026-Q3):**
-- NVIDIA OpenShell (`github.com/NVIDIA/OpenShell`)
+- NVIDIA OpenShell (NVIDIA's open-source repository)
 - Apple Containers
 - Vercel Sandbox
 

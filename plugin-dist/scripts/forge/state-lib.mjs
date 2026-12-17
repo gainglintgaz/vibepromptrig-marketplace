@@ -18,6 +18,7 @@ import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { inspectRoot } from './portfolio-policy.mjs';
 import { processStartMs, processLiveness as nativeLiveness } from './dispatch-lib.mjs';
+import { STATE_SECRET_PATTERNS } from '../lib/redact.mjs';
 
 export const SCHEMA = 'coord-state/1';
 export const WRITER = 'forge state 1.0.0';
@@ -40,10 +41,8 @@ const BOARD_SETTABLE = ['type', 'due', 'horizon', 'milestone'];
 export const TASK_TYPES = Object.freeze(['build', 'review', 'research', 'docs', 'release', 'decision', 'owner', 'probe']);
 export const HORIZONS = Object.freeze(['now', 'next', 'later']);
 export const isRealDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
-const SECRET_PATTERNS = [
-  /sbp_[A-Za-z0-9]{20,}/, /sk-ant-[A-Za-z0-9_-]{10,}/, /sk-proj-[A-Za-z0-9_-]{10,}/, /\bsk-[A-Za-z0-9]{32,}/,
-  /AKIA[A-Z0-9]{16}/, /eyJhbGciOiJ[A-Za-z0-9_-]{10,}/, /gh[pousr]_[A-Za-z0-9]{30,}/, /xox[baprs]-[A-Za-z0-9-]{10,}/,
-];
+// The shapes live in lib/redact.mjs, so every detector and scrubber agrees on them.
+const SECRET_PATTERNS = STATE_SECRET_PATTERNS;
 const ENV_PATH = /(^|[\\/])\.env(\.[^\\/]*)?$|(^|[\\/])[^\\/]*\.env$/i;
 
 export class StateError extends Error {

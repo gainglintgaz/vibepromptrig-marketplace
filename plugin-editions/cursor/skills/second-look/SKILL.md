@@ -1,6 +1,6 @@
 ---
 name: second-look
-description: "After a failed review or fix, write read-only prompts for two or more different AI tools to diagnose the same problem, plus a file to compare their answers."
+description: "After a failed fix, write read-only diagnosis prompts for two or more AI tools and compare the answers. Also keeps risky work open until a second model passes it or you waive that."
 ---
 
 > **Needs Cursor.** It reads the review file and git history from your project folder and writes prompt files into it. In chat, paste the review text and ask Cursor for an outside-diagnosis prompt in the shape below instead.
@@ -25,12 +25,12 @@ read-only outside diagnosis that asked "trace the path and explain why the tests
    If the artifact has no recorded `head_sha`, refuse without writing prompts; ask for a review
    artifact that records the reviewed revision. Never substitute the current HEAD. Refuse
    conflicting recorded review SHAs, malformed SHAs (require a full 40-character hexadecimal
-   commit SHA), or a SHA that `git rev-parse <review sha>^{commit}` cannot resolve locally.
-   Run `git rev-parse HEAD` only to compare: when it differs, print both SHAs, labelled
+   commit SHA), or a SHA that git cannot resolve to a local commit.
+   Read the current HEAD commit only to compare: when it differs, print both SHAs, labelled
    `review head_sha` and `current HEAD`, and keep the review SHA as the frozen head.
    Every historical read, including preparation and reconciliation, must use the review SHA:
-   `git show <review sha>:<path>`, `git ls-tree -r <review sha>`,
-   `git grep <pattern> <review sha>`, and `git log <review sha>`. Never read current working-tree
+   file contents at the review SHA, its file list,
+   a search of its tracked files, and its history. Never read current working-tree
    source with Read/Glob/Grep as evidence for that review. Extract the blockers and every probe
    (command, input or test that demonstrates the failure). If the review has no probe, say so
    in each prompt: the outside tool must reproduce the failure first at the reviewed revision.
@@ -42,8 +42,8 @@ read-only outside diagnosis that asked "trace the path and explain why the tests
 
    ```text
    You are an independent, read-only diagnostician. You did not write this code.
-   Repository: <repo name>, frozen review head <review sha>. Read code only at that revision: `git show <review sha>:<path>`,
-   `git ls-tree -r <review sha>` to list files, `git grep <pattern> <review sha>` to search, and `git log <review sha>`. Do not edit files, install packages, use MCP tools, use the network, or read credentials or .env
+   Repository: <repo name>, frozen review head <review sha>. Read code only at that revision: file contents at that commit,
+   its file list, a search of its tracked files, and its history. Do not edit files, install packages, use MCP tools, use the network, or read credentials or environment
    files. Write only to docs/diagnosis/<review-id>/<tool>/ROOT-CAUSE.md.
    The failing review (the probe is the specification):
    <blockers and probes, verbatim>
@@ -56,7 +56,7 @@ read-only outside diagnosis that asked "trace the path and explain why the tests
    ```
 
    For tools that cannot read the repository (consumer chats), add one line telling the owner to paste
-   the files named in the review after the prompt, extracted with `git show <review sha>:<path>`.
+   the files named in the review after the prompt, extracted at the review SHA.
 4. **Write `docs/diagnosis/<review-id>/COMPARE.md`** with this template:
 
    | Question | <tool A> | <tool B> | Agree? | Verified by me (command or file:line) |
@@ -71,4 +71,79 @@ read-only outside diagnosis that asked "trace the path and explain why the tests
 5. **Report** the paths written, the frozen review head (and both SHAs when current HEAD differs),
    and which tools to paste each prompt into. Dispatch
    nothing and change no source. After the answers arrive, fill the "Verified by me" column by
-   re-reading each cited line with `git show <review sha>:<path>` before any repair starts.
+   re-reading each cited line at the review SHA before any repair starts.
+
+## Second-model verdict before W2 or W3 work is done
+
+W2 means sign-in, database schema, AI output, sensitive data or a change that cuts across the project.
+W3 means production, destructive or regulated release work. Neither is done until a **different model**
+from the one that did the work has reviewed the exact commit, or the owner has written an explicit
+waiver. Do this without waiting to be asked. It needs no failing review and no `review_path`.
+
+1. Write a read-only review prompt for the second model. Give it the commit SHA, the diff and the done
+   criteria, not your own conclusion. This skill dispatches nothing by itself: ask the owner to paste
+   the prompt, or hand it to a second-model review step your tool is already allowed to run.
+2. Save its answer as a verdict file with your other evidence files (a folder git ignores). Copy the
+   verdict and its reasoning from what the second model wrote. Never write a verdict for it.
+
+   ```json
+   {
+     "kind": "second-model-review",
+     "scope_id": "<scope id>",
+     "reviewed_commit_sha": "<40-character commit SHA>",
+     "author_model": "model that wrote the change",
+     "reviewer_model": "different model that reviewed it",
+     "verdict": "hold",
+     "reviewed_at": "2026-01-05T14:00:00Z",
+     "author_hypothesis": "The retry is safe because the insert is idempotent.",
+     "reviewer_hypothesis": "A second retry writes a duplicate row.",
+     "reproduce": "the retry test in tests/retry.test.mjs"
+   }
+   ```
+
+   `verdict` is `pass` or `hold`. A `hold` needs the last three lines; a `pass` may leave them out.
+3. **On a hold, the two models disagree.** Draft a Decision Card in `PENDING_APPROVALS.md` in the
+   `decide` skill's card format, and ask before the first write into a project without that file:
+
+   ```text
+   ## <date> -- [D<n>] Two models disagree on <scope id>: whose reading is right? (HIGH)
+
+   **Status:** PENDING
+   - Due: <date>
+   - Reversible: no
+   - Impact: high
+   - Touches: none
+   - Topic: review-disagreement-<scope id>-<first 12 characters of the SHA>
+   - a) the reviewer is right (<model>): <its hypothesis> -- repair before the work is done
+   - b) the author is right (<model>): <its hypothesis> -- record an owner waiver, then finish
+   - Reproduce: `<one command that shows which reading holds>`
+   - Norm: independent review before delivery; a disagreement is settled by a check anyone can repeat, not by which side argues better.
+   - AI-native: each model states one testable reading; you run one command and choose.
+   - Recommendation: a) because a hold stands until the check shows it is wrong.
+   - Default if no answer by the due date: none
+   ```
+
+   One command, on one line. Never apply a default to this card.
+4. **Owner waiver.** Only the owner can waive. When the owner does, in their own words, record them:
+
+   ```json
+   {
+     "kind": "owner-waiver",
+     "scope_id": "<scope id>",
+     "waived_commit_sha": "<40-character commit SHA>",
+     "owner_statement": "I waive the second-model review for this change.",
+     "source": "where the owner wrote it: a decision card, message or review link",
+     "recorded_at": "2026-01-05T15:00:00Z"
+   }
+   ```
+
+   Silence, a general "go ahead" or an approval of something else is not a waiver. Never draft the
+   owner's words for them.
+5. **Report.** Say `Independent review: <reviewer model>, pass or hold` or `owner waiver: <source>`.
+   With neither, say the work is not done and what is missing. A new commit needs a new verdict.
+
+If the project has the completion tools (`tools/` or `scripts/completion/`), they enforce this: the
+receipt generator needs the risk class with a verdict file or a waiver file and
+refuses without one, and the review gate's card command adds the card for you.
+Without them, follow the steps above by hand. Either way these records show what was written down;
+they cannot prove who the reviewer or the owner was.

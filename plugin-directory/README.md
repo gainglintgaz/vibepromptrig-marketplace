@@ -2,7 +2,7 @@
 
 Reusable planning, review and diagnosis workflows for AI-assisted development, as plain Markdown. This is the Claude plugin directory edition of VibePromptRig. It contains skills and specialist agents only. It runs no hooks, no scripts and no programs, pre-approves no tools, makes no network calls of its own, and reads no credentials.
 
-This README describes VibePromptRig Lite 5.3.0.
+This README describes VibePromptRig Lite 5.6.0.
 
 ## Start here
 
@@ -14,11 +14,9 @@ Three skills cover most work. Run each as `/vibepromptrig-lite:<skill>`.
 
 New project? Run `setup-lite` first. Stopping for the day or out of usage? Run `handoff-lite`, then `resume-lite` when you come back.
 
-## Install
+## Getting it
 
-From the Claude plugin directory, choose VibePromptRig Lite. From the maintainer's marketplace, in Claude Code:
-
-    /plugin install vibepromptrig-lite --marketplace gainglintgaz/vibepromptrig-marketplace
+Choose VibePromptRig Lite in the Claude plugin directory. The maintainer's own marketplace lists it too.
 
 ## What is included
 
@@ -27,14 +25,16 @@ Skills (run as `/vibepromptrig-lite:<skill>`):
 - `architect-probe`: Stress-test a risky or unclear change before you build it.
 - `assume`: Before building, see a short table of what was checked and what is only assumed.
 - `board`: See everything open on one board: milestones with due dates, Now, Next and Later, the decisions waiting for you, and a ready-to-paste start prompt for each item.
+- `budget`: Long session?
 - `case-study-generate`: Draft a project case study from git history, closed bug fixes and project notes.
 - `cross-pollinate`: Find bug types and proven patterns that show up in two or more of your projects, and suggest which ones deserve a shared rule.
 - `decide`: Keeps one queue of open decisions with options, the norm, a recommendation and a default.
 - `half-baked-scan`: Spot a stalled project: unfinished features, stale tasks, TODO markers and old open bugs.
+- `lesson`: Turns a corrected mistake into a short lesson card with a rule and a check, loads only the cards that fit the task, records what each one caught or missed, and proposes retiring quiet ones.
 - `next`: Answers \"what is next\" after a milestone: current state, exact commands and prompts for each AI tool, decisions with a recommendation, gaps and tracker updates.
 - `preempt-project`: Before a new project starts, seed a short lessons file with the most likely mistakes, drawn from past projects and shared lessons.
 - `rule-decay-scan`: Find project rules that were never used or not edited in over six months and propose which to archive.
-- `second-look`: After a failed review or fix, write read-only prompts for two or more different AI tools to diagnose the same problem, plus a file to compare their answers.
+- `second-look`: After a failed fix, write read-only diagnosis prompts for two or more AI tools and compare the answers.
 - `start`: See one short screen at the start of a session: goal, how you will know it is done, what is in scope, the decisions still open and the assumptions nobody checked.
 - `setup-lite`: Set up a project for AI-assisted work with five questions.
 - `status`: Print a one-screen project status from git and project files: goal, recent changes, uncommitted work, open to-dos and blockers.
@@ -60,7 +60,7 @@ Agents (Claude Code picks them by task, or ask for one by name):
 - `tech-radar`: Weekly scan of AI providers and marketplaces for new models, breaking changes, deprecations and price changes; anything needing your decision is flagged.
 - `tester`: Writes tests that check intent, not just current behavior, runs the project's type-check and tests, and reports honestly when they fail.
 
-Every skill and agent is an instruction file. When one of them wants to read your project, search it, or run a command such as `git log`, Claude asks for your approval in the normal way. Nothing is approved in advance.
+Every skill and agent is an instruction file. When one of them wants to read your project, search it, or run a command such as reading the git history, Claude asks for your approval in the normal way. Nothing is approved in advance.
 
 ## What is not included
 
@@ -83,16 +83,13 @@ The full edition adds project setup, context checkups, session handoff, an opera
 - `mode`: command; runs scripts/forge.ps1
 - `ship`: command; runs the ship-execute workflow script
 
-## Installing the full edition
+## The full edition
 
-The full edition is published from the maintainer's own marketplace. In Claude Code:
-
-1. `claude plugin marketplace add gainglintgaz/vibepromptrig-marketplace`
-2. `claude plugin install vibepromptrig@vibepromptrig`
+The full edition is published from the maintainer's own marketplace, the `vibepromptrig-marketplace` repository of `gainglintgaz` on GitHub. That repository's README says how to add it.
 
 The two editions have different plugin names (`vibepromptrig-lite` and `vibepromptrig`), so they can be installed side by side. The skills that exist in both then appear twice, once under each name. Most people want only one edition.
 
-Source, issues and the full edition's documentation: <https://github.com/gainglintgaz/vibepromptrig-marketplace>.
+Source, issues and the full edition's documentation are in that same repository. Its link is on this plugin's listing page.
 
 ## Requirements
 

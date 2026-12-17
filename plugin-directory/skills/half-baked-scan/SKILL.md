@@ -74,16 +74,9 @@ that predates the sprint start by > 14 days).
 
 Check for common half-baked patterns in the project:
 
-```bash
-# Dead buttons (TODO/FIXME/placeholder in component files)
-grep -rn "TODO\|FIXME\|placeholder\|coming soon\|not implemented" src/ --include="*.tsx" --include="*.ts" 2>/dev/null | head -20
-
-# Empty catch blocks (silent failures)
-grep -rn "catch.*{[[:space:]]*}" src/ --include="*.ts" --include="*.tsx" 2>/dev/null | head -10
-
-# Hardcoded fake data
-grep -rn "Math.random\|\.toFixed(2)\|hardcoded\|FAKE\|MOCK" src/ --include="*.tsx" 2>/dev/null | head -10
-```
+- Dead buttons: TODO, FIXME, placeholder, "coming soon" or "not implemented" in `src/` component files (first 20).
+- Empty catch blocks (silent failures) in `src/` TypeScript files (first 10).
+- Hardcoded fake data: Math.random, .toFixed(2), "hardcoded", FAKE or MOCK in `src/` component files (first 10).
 
 Flag each finding as a half-baked indicator.
 

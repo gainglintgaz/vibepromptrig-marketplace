@@ -32,7 +32,7 @@ Git history, README.md and BRIEF.md are the base. errors-fixed.json and signal-l
 For each source, harvest:
 
 1. **git log since last case study** -- check `docs/case-studies/<project>-*.md` for the
-   newest existing file; use its date as `--since`. If none, use 90 days ago.
+   newest existing file; use its date as the start date. If none, use 90 days ago.
 2. **errors-fixed.json closed entries** -- read `<project>/.claude/errors-fixed.json`,
    filter status=CLOSED, sort by date desc
 3. **outcome-tracked commits** -- grep git log for `[rule: X]` entries; aggregate which

@@ -49,11 +49,11 @@ This agent only reads and reports: it never edits, creates or deletes files and 
 - The plan / brief / spec to stress-test (from `plan_path` arg). If not provided, search in order:
   1. `CURRENT_SPRINT.md` in current project
   2. Most recent `BRIEF.md` under `projects/*/`
-  3. Body of `git log -1 --format=%B` (the last commit message)
+  3. Body of the last commit message
 - Surrounding context (read as needed, NOT all upfront):
   - `data-flow.md` in current project (canonical helper registry)
   - Any schema files referenced in the plan (`supabase/migrations/*.sql`)
-  - `.env.example` (NEVER `.env*` real -- per secrets-handling.md)
+  - The example environment file (NEVER a real environment file -- per secrets-handling.md)
   - `project-costs.json` if it exists (for Phase 0 baseline)
 - WebFetch only when:
   - Verifying current pricing pages for Phase 0 cost table

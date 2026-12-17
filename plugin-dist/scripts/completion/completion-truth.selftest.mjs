@@ -119,7 +119,7 @@ test('manifest generator refuses to invent missing evidence', () => {
 test('manifest tools reject paths outside the repository', () => {
   const result = run(generator, [
     '--scope', 'S', '--desc', 'D', '--env', 'local', '--source-sha', '0'.repeat(40),
-    '--work-author', 'agent', '--criteria-file', 'criteria.json', '--commands-file', 'commands.json',
+    '--work-author', 'agent', '--risk', 'W0', '--criteria-file', 'criteria.json', '--commands-file', 'commands.json',
     '--gaps-file', 'gaps.json', '--output', '../escape.json',
   ], process.cwd());
   assert.equal(result.status, 1);

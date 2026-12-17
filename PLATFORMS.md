@@ -1,6 +1,6 @@
 # Platform status
 
-Updated 2026-11-20. VibePromptRig 5.3.0 is packaged as a Claude Code plugin. A public GitHub repository makes its source available to read or adapt. The Markdown-only edition, VibePromptRig Lite, is also built for several other AI tools (see `plugin-editions/`); none of them is listed in that tool's directory yet.
+Updated 2026-11-20. VibePromptRig 5.6.0 is packaged as a Claude Code plugin. A public GitHub repository makes its source available to read or adapt. The Markdown-only edition, VibePromptRig Lite, is also built for several other AI tools (see `plugin-editions/`); none of them is listed in that tool's directory yet.
 
 | Platform | Verified status |
 |---|---|

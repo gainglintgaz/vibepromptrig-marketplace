@@ -33,7 +33,7 @@
 // ledger and changes nothing: no STATE.json, ledger, authorization view, log or report writes.
 // Exit 0 ok (including "nothing to do"), 1 refused/failed, 2 usage.
 
-import { lstatSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -487,7 +487,7 @@ export async function status({ stateRoot, env = process.env, now = Date.now() })
 // ---------------------------------------------------------------------------- relay mailbox (S7, 5.3.0)
 // forge dispatch relay --root <project> [--execute]
 // Reads <project>/.vibepromptrig/relay/. A tool that passed the probe gets an adapter (claude-code,
-// grok-build); any other tool, or a measured tool whose command is missing here, gets a paste packet
+// grok-build; the antigravity one is built but off); any other tool, or a measured tool whose command is missing here, gets a paste packet
 // and the status needs-paste with the measured reason. A dry run starts nothing. --execute needs the
 // owner authorization file, confirmed, with a "relay" lane, this folder enrolled under the same
 // project name in the owner's portfolio file, and honours the STOP file. This path is
@@ -510,14 +510,23 @@ export async function relayAuthorization({ project, env, root }) {
 }
 // Start one relay worker and wait for it without blocking: STOP is polled while it runs and cancels
 // the whole process tree; the time box does the same.
-function runRelayWorker(argv, { cwd, input, env, timeoutMs }, { isStopped, pollMs = 2000 }) {
+// `capture` (a path prefix) keeps the output long enough to read a sign-in error. Files, not pipes:
+// a helper process that outlives the tool cannot hold the run open.
+function runRelayWorker(argv, { cwd, input, env, timeoutMs, capture = null }, { isStopped, pollMs = 2000 }) {
   return new Promise((done) => {
     let child, stopped = false, timedOut = false, poll, timer;
-    const finish = (status) => { clearInterval(poll); clearTimeout(timer); done({ status, stopped, timedOut }); };
+    const files = capture ? [`${capture}.out`, `${capture}.err`] : [], fds = files.map((p) => openSync(p, 'w'));
+    const output = () => {
+      const [stdout = '', stderr = ''] = files.map((p) => { try { return readFileSync(p, 'utf8').slice(-65536); } catch { return ''; } });
+      for (const p of files) { try { rmSync(p, { force: true }); } catch { /* still held open */ } }
+      return { stdout, stderr };
+    };
+    const finish = (status) => { clearInterval(poll); clearTimeout(timer); done({ status, stopped, timedOut, ...output() }); };
     const cancel = () => { try { D.killTree(child.pid); } catch { /* fall through */ } try { child.kill(); } catch { /* already gone */ } };
     // Off Windows the worker leads its own process group, so cancel reaches everything it started.
-    try { child = spawn(argv[0], argv.slice(1), { cwd, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'ignore', 'ignore'] }); }
-    catch { return done({ status: null, stopped, timedOut }); }
+    try { child = spawn(argv[0], argv.slice(1), { cwd, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', fds[0] ?? 'ignore', fds[1] ?? 'ignore'] }); }
+    catch { return done({ status: null, stopped, timedOut, ...output() }); }
+    finally { for (const fd of fds) closeSync(fd); }
     child.on('error', () => finish(null));
     child.on('close', (code) => finish(code));
     child.stdin.on('error', () => {});
@@ -551,13 +560,14 @@ export async function relayRun({ projectRoot, execute = false, allowStateChecks 
     if (R.trackedByGit(root, `.vibepromptrig/relay/${row.to}/inbox/${row.id}.json`)) { report.messages.push({ id: row.id, to: row.to, status: 'invalid', reason: 'the inbox file is tracked by git, so it may have arrived with a pulled branch; the dispatcher only handles requests written on this machine (review it, then take it out of the git index)' }); continue; }
     const message = R.findRequest(root, row.id);
     const paste = (why) => { const p = R.writePastePacket(root, message, why); return settle({ ...row, status: 'needs-paste' }, { id: row.id, to: row.to, status: 'needs-paste', reason: p.reason, packet: p.path }); };
-    if (R.TOOLS[row.to].dispatch !== 'auto') { report.messages.push(paste()); continue; }
+    // `deps.trial` lets tests drive an adapter that is built but off. The CLI never sets deps.
+    if (R.TOOLS[row.to].dispatch !== 'auto' && !deps.trial?.includes(row.to)) { report.messages.push(paste()); continue; }
     let command;
     try { command = resolveCommand(row.to); }
-    catch (e) { report.messages.push(paste(`${R.TOOLS[row.to].label} passed the probe on 2026-12-04 but its command is not available on this machine: ${e.message}`)); continue; }
+    catch (e) { report.messages.push(paste(row.to === 'antigravity' ? `Antigravity's command is not available on this machine: ${e.message}` : `${R.TOOLS[row.to].label} passed the probe on 2026-12-04 but its command is not available on this machine: ${e.message}`)); continue; }
     let built;
     try { built = R.buildRelayCommand(row.to, command, { root, message, allowStateChecks }); }
-    catch (e) { report.messages.push({ id: row.id, to: row.to, status: 'invalid', reason: e.message }); continue; }
+    catch (e) { report.messages.push(e.code === 'RELAY_PROMPT_TOO_LONG' ? paste(e.message) : { id: row.id, to: row.to, status: 'invalid', reason: e.message }); continue; }
     if (!execute) { report.messages.push({ id: row.id, to: row.to, status: 'planned', argv: built.argv }); continue; }
     // STOP is checked again before every launch, so a pause during an earlier worker starts nothing more.
     if (isStopped()) { halt(); break; }
@@ -567,11 +577,12 @@ export async function relayRun({ projectRoot, execute = false, allowStateChecks 
     const workerEnv = { ...env, GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true' }, timeoutMs = deps.timeoutMs ?? state.timeboxMin * 60000;
     const done = deps.spawn
       ? await deps.spawn(built.argv[0], built.argv.slice(1), { cwd: root, input: built.input ?? '', encoding: 'utf8', windowsHide: true, timeout: timeoutMs, env: workerEnv })
-      : await runRelayWorker(built.argv, { cwd: root, input: built.input ?? '', env: workerEnv, timeoutMs }, { isStopped, pollMs: deps.pollMs });
+      : await runRelayWorker(built.argv, { cwd: root, input: built.input ?? '', env: workerEnv, timeoutMs, capture: row.to === 'antigravity' ? join(R.mailboxPaths(root, row.to).work, `${row.id}.agy`) : null }, { isStopped, pollMs: deps.pollMs });
     if (done?.stopped) { R.markStopped(root, row.id); report.messages.push({ id: row.id, to: row.to, status: 'stopped', reason: 'the STOP file appeared while the tool was running; it was cancelled' }); halt(); break; }
     const exitCode = done?.status ?? null;
     const settled = settle({ ...row, status: 'dispatched' }, null);
     if (settled) report.messages.push(settled);
+    else if (row.to === 'antigravity' && R.antigravitySignedOut(done)) report.messages.push(paste('Antigravity is installed but not signed in on this machine (agy reported a sign-in error); sign in with `agy`, or paste this packet'));
     else { R.markNoAnswer(root, row.id, exitCode); report.messages.push({ id: row.id, to: row.to, status: 'no-answer', exitCode, reason: `the tool exited ${exitCode ?? 'without a code'} and wrote no answer` }); }
   }
   return report;

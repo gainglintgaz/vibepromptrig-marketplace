@@ -9,7 +9,7 @@ Read-only. Writes nothing. Run it from the project folder.
 
 ## Steps
 
-1. **Goal.** Read GOAL.md if present, else the top of README.md and CLAUDE.md. Quote the goal in one line, or say none was found.
+1. **Goal.** Read GOAL.md if present, else the top of README.md and the project instructions file. Quote the goal in one line, or say none was found.
 2. **Git facts** (read-only commands only): current branch, whether the working tree has uncommitted files (count and names), the last 10 commit subjects with dates, and the commits not yet pushed if an upstream exists. If the folder is not a git repository, say so and skip this step.
 3. **Open work.** Search project files for TODO and FIXME markers (first 20 hits, with file and line). Read HANDOFF.md if present and list its next step and any blockers it names.
 4. **Print the report** in this shape:

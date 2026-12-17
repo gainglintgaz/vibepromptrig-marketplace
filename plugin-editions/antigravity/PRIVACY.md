@@ -1,6 +1,6 @@
 # Privacy policy: VibePromptRig Lite
 
-Effective 2026-11-19. Applies to the plugin vibepromptrig-lite, version 5.3.0 and later until replaced.
+Effective 2026-11-19. Applies to the plugin vibepromptrig-lite, version 5.6.0 and later until replaced.
 
 ## What this plugin is
 
@@ -24,4 +24,4 @@ The plugin is a developer tool and is not intended for users under 18.
 
 ## Questions
 
-Open an issue at https://github.com/gainglintgaz/vibepromptrig-marketplace/issues
+Open an issue in the publisher's `vibepromptrig-marketplace` repository on GitHub, linked from this plugin's listing page

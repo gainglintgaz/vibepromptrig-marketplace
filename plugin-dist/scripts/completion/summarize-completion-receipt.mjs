@@ -10,12 +10,15 @@ function notes(r){
 }
 try{
   const args=parse(process.argv.slice(2)),v=validateReceipt(args['--root']||process.cwd(),args['--receipt'],{base:args['--base']||null});
-  if(!v.valid){console.log('Receipt consistency: NOT VALIDATED');console.log(`Inspection: ${v.inspection.state==='CLEAN'?'CLEAN within supported inspection only':v.inspection.state}`);console.log(v.code==='MANIFEST_INVALID'?'Manifest failed typed consistency checks; authored diagnostics withheld.':'Guarded inspection refused or unavailable; details withheld.');process.exitCode=1;}
+  if(!v.valid){console.log('Receipt consistency: NOT VALIDATED');console.log(`Inspection: ${v.inspection.state==='CLEAN'?'CLEAN within supported inspection only':v.inspection.state}`);console.log(v.code==='REVIEW_GATE'?`Review gate: ${v.message}`:v.code==='MANIFEST_INVALID'?'Manifest failed typed consistency checks; authored diagnostics withheld.':'Guarded inspection refused or unavailable; details withheld.');process.exitCode=1;}
   else{
     const r=v.receipt;console.log('Receipt consistency: PASSED (internally consistent manifest)');console.log(`Source: ${r.source_commit_sha}; environment: ${r.environment} (self-declared)`);
     r.verification_records.forEach((c,i)=>console.log(`check${i+1}: agent-reported (operator_recorded), not re-run; command details withheld; exit${c.exit_code}; ${c.checks_passed}/${c.checks_total}`));
     r.acceptance_criteria.forEach((c,i)=>console.log(`criterion${i+1}: required=${c.required}; status=${c.status}; gap recorded=${c.gap!==null}`));
     r.verification_records.forEach((c,i)=>console.log(`evidence${i+1}: sha256=${c.evidence.sha256}; authored path withheld`));
+    // Fixed wording only: model names and the owner's words stay in their files.
+    if(!r.risk_class)console.log('Risk class: not recorded; the second-model review gate was not applied');
+    else{console.log(`Risk class: ${r.risk_class} (self-declared)`);console.log(`Second-model review: ${r.owner_waiver?'waived by an owner statement (operator-recorded; owner identity not authenticated)':r.second_model_review?'passed (operator-recorded; reviewer identity and independence not authenticated)':'not required for this risk class'}`);}
     const a=r.unverified_assumptions;
     if(!a)console.log('Assumption ledger: not recorded in this manifest');
     else{console.log(r.assumption_ledger?.task_matched?'Assumption ledger task: matches this scope':'Assumption ledger task: could not be matched to this scope; these lines may belong to another task');console.log(`Assumptions never verified: ${a.length} (high impact with no answer: ${a.filter(x=>x.impact==='high'&&x.answer==='unanswered').length})`);a.forEach(x=>console.log(`${x.id}: impact=${x.impact}; answer=${x.answer}; text withheld`));}

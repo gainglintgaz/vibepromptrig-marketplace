@@ -52,7 +52,7 @@ All AI calls this agent makes route through the provider abstraction at `.claude
 (arch 9d7294c SS5.3) under `taskCategory: "marketing_copy"`, with the
 `configurable.budget_cents_per_month` hard-stop (A9) enforced BEFORE dispatch and the
 resolved-config hash logged for provenance (A8). Never embed a model name here -- it lives
-in `model-router.json`.
+in the model router file.
 
 This agent drafts anti-slop marketing content per the voice rules codified in
 `consulting.md` ("Anti-Slop Marketing Rules" section). Every output from this agent
