@@ -25,7 +25,7 @@ description: "Long session? See a green, amber or red stage, spend fewer tokens 
 | amber | from 80% | a `[BUDGET STAGE: AMBER]` notice, or the user |
 | red | from 95% | a `[BUDGET STAGE: RED]` notice, or the user |
 
-In the full edition a hook prints the notice. The session budget is `session_budget_tokens` in the project's factory profile, and `budget_amber_pct` and `budget_red_pct` there change the thresholds. A budget of 0 turns budget mode off. Without the hook, the stage is whatever the user says, or amber after the host warns about usage.
+The full edition prints the notice by itself. The session budget is `session_budget_tokens` in the project's factory profile, and `budget_amber_pct` and `budget_red_pct` there change the thresholds. A budget of 0 turns budget mode off. Without it, the stage is whatever the user says, or amber after the host warns about usage.
 
 When asked about the budget, answer in three lines: the stage and where it came from, what you are doing about it, and that the number is an estimate (or unknown).
 
@@ -48,7 +48,7 @@ If a budget notice names a `route` command, run it before moving work to a cheap
 
 1. Finish the current step. Start nothing new.
 2. **Do not commit, push, open a pull request, merge, deploy or publish** unless the full check already passed on exactly what you would deliver. If the budget cannot cover that check, hand off. Unverified work is not delivered.
-3. Complete the handoff. The hook may already have written `HANDOFF.md` (or `.vibepromptrig/HANDOFF.md`); fill in its last section. Otherwise propose the text and ask before writing a file into the project. Never overwrite a handoff someone else wrote.
+3. Complete the handoff. The full edition may already have written `HANDOFF.md` (or `.vibepromptrig/HANDOFF.md`); fill in its last section. Otherwise propose the text and ask before writing a file into the project. Never overwrite a handoff someone else wrote.
 
    ```markdown
    # Handoff
@@ -59,7 +59,7 @@ If a budget notice names a `route` command, run it before moving work to a cheap
    - Branch and last commit:
    ```
 
-4. Keep secrets, keys, passwords, email addresses, personal paths and customer data out of the note. The hook screens for common secret shapes only, so read the note before sharing it.
+4. Keep secrets, keys, passwords, email addresses, personal paths and customer data out of the note. The full edition screens for common secret shapes only, and this edition does not, so read the note before sharing it.
 5. Say that you stopped, why, and where the handoff is. Permissions from this session do not carry over to the next one.
 
 Nothing restarts a session that ran out. The user starts the next one and points it at the handoff.

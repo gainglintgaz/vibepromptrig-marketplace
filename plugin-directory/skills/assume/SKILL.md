@@ -18,8 +18,8 @@ light version for everyday work.
 
 For each thing the plan relies on, try to settle it yourself: read the file, search the code, run a
 read-only command. A line is `VERIFIED` only with evidence you looked at in this session. Everything
-else is `ASSUMED`, including what you remember or what seems obvious. Never open secret or
-credential files to check a line.
+else is `ASSUMED`, including what you remember or what seems obvious. Never open files
+that hold secrets to check a line.
 
 ## 2. Write the table
 
@@ -84,5 +84,5 @@ Silence is not a yes. A HIGH line stays open until it is answered or you verify 
 When you report the work, list every line that was never checked against evidence, including the
 ones the user said yes to: a yes is their decision, not proof. Where the project has the completion
 tools, the completion receipt copies these lines from `.vibepromptrig/assumptions.md` by itself, and
-`assumption-ledger.mjs gate <file>` in that tools folder checks the table. Without them, copy the
+the assumption ledger in that tools folder checks the table. Without them, copy the
 lines into your report.

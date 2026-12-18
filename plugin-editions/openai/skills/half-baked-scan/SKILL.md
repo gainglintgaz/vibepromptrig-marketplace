@@ -3,7 +3,7 @@ name: half-baked-scan
 description: "Spot a stalled project: unfinished features, stale tasks, TODO markers and old open bugs. Returns a short, prioritized list of what to fix first."
 ---
 
-> **Needs Codex or ChatGPT with the project folder open.** It reads the project's `.claude/signal-log.jsonl` and sprint files. In chat, it cannot run: open the project in Codex or ChatGPT and run `@half-baked-scan` there.
+> **Needs Codex or ChatGPT with the project folder open.** It reads the project's signal log and sprint files. In chat, it cannot run: open the project in Codex or ChatGPT and run `@half-baked-scan` there.
 
 # Half-Baked Scan Skill -- v4.3.5
 
@@ -26,7 +26,7 @@ Determine the project ID (last dir segment).
 
 ## Step 2: Read signal-log.jsonl
 
-File path: `<project_path>\.claude\signal-log.jsonl`
+File: `signal-log.jsonl` in the project's Codex or ChatGPT folder
 
 If the file doesn't exist, say so in one line and use git history instead of stopping. Read the commits from the past `lookback_days` days and count: revert commits, commits whose subject starts with fix or wip, and files changed in three or more separate commits. Treat each revert as REWORK, each repeated file as REPEAT, and report these counts as git-derived estimates, not signal counts. Then continue with Step 4 onward.
 
@@ -148,7 +148,7 @@ This project shows signs of repeated pain patterns. Recommended sequence:
 
 1. Run /audit-gate to establish a clean baseline
 2. Run Hostile Architect on the stuck feature(s) identified above
-3. Consider git stash + fresh session with narrower scope (3-Prompt Revert Rule)
+3. Consider setting the unfinished changes aside + a fresh session with narrower scope (3-Prompt Revert Rule)
 4. Review signal-log.jsonl REPEAT entries -- they indicate a pattern that needs a rule upgrade
 
 The project owner should review PENDING_APPROVALS.md for any signal-auto proposals queued this week.

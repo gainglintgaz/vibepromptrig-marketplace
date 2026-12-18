@@ -3,19 +3,13 @@ name: architect-probe
 description: "Stress-test a risky or unclear change before you build it. Runs focused reviewer questions, collects your answers in one round and records the plan in a single spec."
 ---
 
-> **Needs Codex or ChatGPT with your project folder open.** It reads the project, runs reviewer subagents, and writes one spec file. In chat, subagents do not run and there is no project folder: discuss the change in chat instead, or open the project in Codex or ChatGPT and run `@architect-probe` there.
-
-<!-- Justified: This skill orchestrates risk-selected persona-probe subagents (none to all of the menu). It does NOT itself
-implement search/scrape/parse functionality. Where research is needed (Step 5),
-it delegates to existing tools: firecrawl:firecrawl-search for doc-search,
-mcp-registry:search_mcp_registry for tooling lookups, WebFetch for cited docs.
-No new utility code; this is a behavioral protocol. -->
+> **Needs Codex or ChatGPT with your project folder open.** It reads the project, runs focused reviewers side by side, and writes one spec file. In chat, the reviewers do not run and there is no project folder: discuss the change in chat instead, or open the project in Codex or ChatGPT and run `@architect-probe` there.
 
 # /architect-probe -- risk-scaled pre-build probing (optional W2/W3 escalation)
 
 ## When to invoke
 
-Risk decides, per the Context V2 card `.forge/context/rules/architecture-and-risk.md`
+Risk decides, by these classes (or the project's own architecture-and-risk card)
 (W0 read-only/tiny, W1 bounded feature, W2 auth/schema/AI/sensitive/cross-cutting, W3
 production/destructive/regulated release). Every non-W0 change gets ONE proportionate spec
 artifact with risk, assumptions, acceptance, rollback and review requirement recorded.
@@ -56,7 +50,7 @@ foundations are already decided; record `Foundational scope: feature` in the spe
 and go straight to Step 1.
 
 **Why this exists (architect-first.md §0.5):** two ~95%-done retrofits in one session --
-the Node cross-platform port and the de-personalization/identity scrub -- were the
+the cross-platform port and the de-personalization/identity scrub -- were the
 silent-assumption failure applied to FOUNDATIONS, not features. The non-functional
 foundations are the most expensive things to reverse, so they are decided FIRST,
 before any feature persona runs.
@@ -75,7 +69,7 @@ These six are expensive to reverse. Decide them now, not at 95% done.
 2. Runtime / language        -- default: <guess>   (available on ALL targets above?)
 3. Audience: me-only / others -- default: <guess>  risk if wrong: de-personalization retrofit
 4. Tenancy: single / multi   -- default: <guess>   (per VIBE Rule 55)
-5. Distribution model        -- default: <guess>   local / plugin / SaaS / installable
+5. Distribution model        -- default: <guess>   local / plugin / SaaS / desktop app
 6. Data + privacy boundary   -- default: <guess>   what never leaves the device/tenant
 ```
 
@@ -84,15 +78,14 @@ blast radius. The answers populate the **§0 Foundational Requirements** section
 single inception spec (Step 7), whose header is set to `Foundational scope: inception`.
 
 **Rule of thumb:** if the answer to #1 or #3 implies "others" or "cross-platform," the
-project is built in the portable runtime (e.g. Node) and de-personalized from the FIRST
-commit -- never as a retrofit. The verifier
-`scripts/verifiers/verify-foundational-requirements.mjs` (forge doctor) flags an
-inception spec under `docs/architecture/` or `docs/specs/` that declares `Foundational scope: inception` without all six
+project is built in a portable runtime and de-personalized from the FIRST
+commit -- never as a retrofit. Before you finish,
+check that every spec under `docs/architecture/` or `docs/specs/` that declares `Foundational scope: inception` has all six
 answers filled.
 
 ### Step 1 -- restate + ambiguity inventory (2 min)
 
-Output to terminal:
+Show this:
 
 ```
 ==== architect-probe: <feature-name> ====
@@ -115,7 +108,7 @@ PERSONAS SKIPPED: <name -- why no open risk needs it>, ...
 
 Detect the project's pack from its factory profile or the header of its instructions file. Map to:
 
-| Pack | Primer (factory reference; resolve under this plugin's install folder first, then the factory root) |
+| Pack | Primer (look in this plugin's own folder first, then the factory root) |
 |---|---|
 | fintech, finance, Example Finance App | `docs/rules-reference/factory/domain-primers/finance.md` |
 | saas, Example Agent App | `docs/rules-reference/factory/domain-primers/saas.md` |
@@ -135,10 +128,10 @@ the named loader** -- if the banks are not read here, they are never read at all
 
 Resolution (project-relative -- never hardcode an absolute or machine-specific path):
 
-1. Read the project's own discovery protocol if it keeps one (`<project>/.claude/rules/discovery-protocol.md`
-   or `<project>/docs/rules-reference/discovery-protocol.md`), else the factory reference
-   `docs/rules-reference/factory/discovery-protocol.md` (resolved under this plugin's install folder first, then the factory root,
-   when packaged). If it points at a reference file
+1. Read the project's own discovery protocol if it keeps one (`discovery-protocol.md` among its rule files
+   or in `<project>/docs/rules-reference/`), else the factory reference
+   `docs/rules-reference/factory/discovery-protocol.md` (in this plugin's own folder first, then the factory root,
+   when present). If it points at a reference file
    (conventionally `<project>/docs/rules-reference/discovery-protocol-personas.md`), read
    that file and add its persona banks to the Step 3 menu.
 2. Fallback: if the pointer exists but the file does not (reference tier not yet pulled into
@@ -161,14 +154,14 @@ trimmed.) Per that rule file, 10c fires only for
 features touching financial accounts, and 10d's first question is asked FIRST for any feature
 displaying a dollar figure.
 
-### Step 3 -- spawn the selected persona subagents (5-15 min)
+### Step 3 -- run the selected persona reviewers (5-15 min)
 
 Select personas from the menu below (plus any project domain personas from Step 2) by the open
 risks named in Step 1 -- no fixed count. Typical W2: the one to three personas whose focus matches
 the unknowns. W3 adds whichever of Hostile Architect / Auditor its security or release gates need.
 If research alone closes every open risk, select none and go to Step 5.
 
-Use the Agent tool with subagent_type=general-purpose (or Explore where read-only suffices). Send ONE message with one Agent tool call per selected persona, in parallel.
+Give each selected persona its own read-only reviewer, all working at the same time. If this tool cannot do that, answer each persona's questions yourself, one persona at a time.
 
 Each persona prompt has this shape:
 
@@ -208,10 +201,10 @@ Sample shapes:
 
 #### Persona 2: Senior Engineer
 
-Focus: implementation reality, edge cases, failure modes, idempotency, deps.
+Focus: implementation reality, edge cases, failure modes, idempotency, outside services.
 
 Sample shapes:
-- "What happens when <external dep> is down?"
+- "What happens when <outside service> is down?"
 - "Idempotency: what prevents <duplicate-creation scenario>?"
 - "What's the failure mode when source_kind is unknown?"
 - "How is this tested -- unit, integration, e2e?"
@@ -254,7 +247,7 @@ Sample shapes:
 - "What if Plaid token expires mid-snapshot?"
 - "What if two devices write simultaneously?"
 - "What's perf with 10 years of monthly snapshots?"
-- "What if a user uploads 50 receipts at once -- does the parser hold up?"
+- "What if a user adds 50 receipts at once -- does the parser hold up?"
 
 When selected for W3 work, or where failure at scale is the open risk, the Hostile Architect persona also runs the 8-phase stress-test from `hostile-architect.md` SS1-SS7 against the feature.
 
@@ -267,7 +260,7 @@ Sample shapes:
 - "Is the AI insight logged with prompt_version + sources[] for forensic replay?"
 - "What's the retention policy -- deletion right vs trail preservation?"
 - "If a user disputes a balance, what's the audit chain?"
-- "Can the auditor cross-reference this number to source documents the user uploaded?"
+- "Can the auditor cross-reference this number to source documents the user provided?"
 
 ### Step 4 -- aggregate + dedupe + categorize (3 min)
 
@@ -285,11 +278,11 @@ Categorize each surviving question into:
 
 For each NEEDS-RESEARCH question, pick the appropriate existing tool. This skill does NOT implement research; it delegates:
 
-- Regulatory questions -> firecrawl:firecrawl-search on cited.gov / IRS.gov / SEC.gov / state-specific
+- Regulatory questions -> a web search limited to official government sources (the IRS, the SEC, the state agency)
 - Third-party API questions -> WebFetch on the API docs page
-- "Is there an MCP / skill that covers this" -> mcp-registry:search_mcp_registry + Anthropic Skills marketplace
-- Competitor product questions -> firecrawl:firecrawl-search + firecrawl:firecrawl-scrape on competitor pricing pages
-- Library / package questions -> WebFetch on the package's registry page
+- "Is there an MCP / skill that covers this" -> the `mcp-advisor` agent
+- Competitor product questions -> a web search, then the competitor pricing pages
+- Library questions -> the library's own documentation
 
 Cap research at 10 minutes total. If a question needs more, mark it RESEARCH-DEFERRED and surface to the project owner.
 
@@ -330,11 +323,11 @@ discovery artifact next to it:
   `docs/specs/<slug>/spec.md`. A new project / new sprint (Step 0 ran) goes to
   `docs/architecture/<sprint-name>.md`; the inception gate scans both spec locations.
 
-Use sections of `scripts/templates/ARCHITECTURE.md.template` only where they carry an open risk;
+Use sections of the project's architecture template, if it has one, only where they carry an open risk;
 the architecture-and-risk card's minimum is risk, assumptions, acceptance, rollback and review
 requirement. Present items needing the project owner's `[approved]` annotation prominently.
 
-For a **new project / new sprint**: set the header's `Foundational scope: inception` and fill the **§0 Foundational Requirements** section from Step 0 (all six answers), including when updating an existing spec under `docs/specs/`. For a **feature probe**: omit §0 (a spec declares `Foundational scope: feature`). The `verify-foundational-requirements.mjs` gate (forge doctor) scans `docs/architecture/` and `docs/specs/` and flags an inception spec missing §0 or with any of the six fields left blank.
+For a **new project / new sprint**: set the header's `Foundational scope: inception` and fill the **§0 Foundational Requirements** section from Step 0 (all six answers), including when updating an existing spec under `docs/specs/`. For a **feature probe**: omit §0 (a spec declares `Foundational scope: feature`). Before you finish, check `docs/architecture/` and `docs/specs/` for an inception spec missing §0 or with any of the six fields left blank.
 
 ### Step 8 -- approval gate
 
@@ -403,18 +396,18 @@ This lets the synthesizer track architect-probe usage and effectiveness over tim
 - Does NOT create a second discovery artifact. Findings go into the change's single spec.
 - Does NOT replace hostile-architect.md. When selected for W3 or scale-failure risk, the Hostile Architect persona runs its 8-phase stress test.
 - Is NOT a mandatory gate. The architecture-and-risk card decides when it runs (W2/W3 with expensive unknowns only).
-- Does NOT implement research itself. Delegates to firecrawl + mcp-registry + WebFetch.
+- Does NOT implement research itself. Delegates to web search, page reading and the `mcp-advisor` agent.
 
 ## Failure modes
 
-- Persona subagent times out or errors -> capture the partial questions + flag for re-run; do not abort the whole probe
+- A persona reviewer times out or errors -> capture the partial questions + flag for re-run; do not abort the whole probe
 - The project owner doesn't respond to clarification batch -> wait; W2/W3 work is held for owner approval of the spec anyway
 - No domain primer for the pack -> use generic primer; flag in the spec
 - Research times out -> mark items RESEARCH-DEFERRED, surface to the project owner with "you may want to know X before approving Y"
 
 ## Integration with other rules
 
-- `.forge/context/rules/architecture-and-risk.md` decides whether this runs; this skill is an optional escalation
+- The architecture-and-risk card decides whether this runs; this skill is an optional escalation
 - `hostile-architect.md` runs inside Persona 5 when that persona is selected
 - `two-way-traceability.md` shapes the spec's forward + reverse data flow when data flow is an open risk
 - `data-integrity.md` (DMG) drives the "is this data-maturity-gated" check when data maturity is an open risk
@@ -431,7 +424,7 @@ This lets the synthesizer track architect-probe usage and effectiveness over tim
 
 ## Cost target
 
-- Each selected Sonnet persona subagent: ~$0.05 (none to the full menu, by open risk)
+- Each selected persona reviewer on Sonnet: ~$0.05 (none to the full menu, by open risk)
 - Aggregation + draft: $0.10
 - Research (WebFetch + maybe Perplexity): $0.10
 - Total per probe: ~$0.10-$0.50 depending on personas selected

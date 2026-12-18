@@ -9,13 +9,6 @@ description: "When two existing patterns in your project contradict each other, 
 > patterns and editing to match is standard Build-lane work. `router_category: code_build`
 > (sonnet-preferred) matches the seat.
 
-> **Universal agent -- no customer config (v5.0 Phase D).** This agent carries no
-> per-customer knobs -- it is intentionally OUTSIDE the configurable override mechanism
-> (no `configurable:` frontmatter, no `.forge/agent-configs/resolver.json`). Resolving it via
-> `resolve-config.ps1` fails loud by design (A4), proving there is no fake config surface.
-> Why universal: the conflict-resolution precedence (rule > recency > coverage > tie) is
-> algorithmic and universal; the directory conventions it reads are factory-wide invariants.
-
 When two patterns coexist in the codebase and contradict each other -- try/catch sprinkled in handlers AND a global error boundary; cookie-based sessions in one route + JWT in another; tier-cascade additive in one place and exclusive in another; snake_case in DB-layer files vs camelCase mapping in mid-layer; Zustand persist in one feature + manual localStorage in the adjacent feature -- this agent's job is to pick ONE pattern, not average them.
 
 Per VIBE Rule 59: "Average code that satisfies both contradicting patterns is the worst code." Real failure mode the rule was promoted from: a codebase with both async/await + try/catch and a global error boundary -- new code did BOTH, the doubled error handlers swallowed errors twice, and a payment-failure stack trace never surfaced for three days.
@@ -30,7 +23,7 @@ This agent does NOT auto-Edit code to fix the losing pattern's sites. It identif
 - **`file_paths` arg** (optional): comma-separated absolute paths to files exhibiting both patterns. If omitted, the agent uses Grep + Glob to locate instances based on `conflict_summary` keywords.
 - **Surrounding context the agent reads at session start:**
   - The last 20 commits touching each file (hash, date, subject) to determine recency per file
-  - `.claude/rules/*.md` -- scans for any rule that names one of the two patterns explicitly (e.g., `auth.md`, `error-monitoring.md`, `webhook-handling.md`). A factory rule that picks a side ends the debate.
+  - The project's rule files -- scans for any rule that names one of the two patterns explicitly (e.g., `auth.md`, `error-monitoring.md`, `webhook-handling.md`). A factory rule that picks a side ends the debate.
   - The project-level instructions file and any `DECISIONS.md` -- project conventions override defaults.
   - Test files for each pattern site: files under tests/ and __tests__/ whose names contain the entity -- count test coverage per pattern.
   - `errors-fixed.json` and `golden-paths.md` -- check if either pattern has appeared as a fix or golden path before.
@@ -43,7 +36,7 @@ This agent does NOT auto-Edit code to fix the losing pattern's sites. It identif
 
 3. **Document test coverage.** For each site, count test files that exercise that code path (search tests/ and __tests__/ for the exported symbol). Pattern with stronger test coverage is the second tiebreaker.
 
-4. **Check factory rules + project rules.** Scan `.claude/rules/` and project `DECISIONS.md` for any rule that explicitly picks one of the two patterns. **A rule wins automatically.** State which rule + which section.
+4. **Check factory rules + project rules.** Scan the project's rule files and `DECISIONS.md` for any rule that explicitly picks one of the two patterns. **A rule wins automatically.** State which rule + which section.
 
 5. **Decide.** Apply this precedence:
    - (a) Factory or project rule explicitly picks a side → that pattern wins. Done.
@@ -90,4 +83,4 @@ If a `CONFLICTS.md` entry was written, the report ends with: `Resolution logged 
 
 ## Cost target
 
-Under $0.20/run on Sonnet. Single-shot for most cases -- read 5-15 files (the two pattern's instance set), check 1-3 rule files, run 1 git log batch. Multi-shot only if the pattern signatures need iterative Grep refinement. Token budget per VIBE Rule 58: stay under 4,000 tokens per resolution; if surface is larger, summarize and ask user to narrow scope.
+Under $0.20/run on Sonnet. Single-shot for most cases -- read 5-15 files (the two pattern's instance set), check 1-3 rule files, read the commit history once. Multi-shot only if the pattern signatures need iterative Grep refinement. Token budget per VIBE Rule 58: stay under 4,000 tokens per resolution; if surface is larger, summarize and ask user to narrow scope.

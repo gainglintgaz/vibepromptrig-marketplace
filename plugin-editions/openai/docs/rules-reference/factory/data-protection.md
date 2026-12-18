@@ -4,22 +4,22 @@ required: true
 profiles: [indie-free, solo-pro, senior-dev, agency, enterprise]
 enforcement_tier: 1
 load_bearing: true
-enforcement_ref: "scripts/hooks/pre-bash-destructive-sql-guard.ps1 + scripts/hooks/pre-migration-destructive-guard.ps1"
+enforcement_ref: "full edition only: guards for destructive SQL and destructive migrations"
 ---
 
 # data-protection.md — Production Data Protection Rules
 
 > **Authority:** Auto-loaded global rule. Applies to every VibePromptRig project.
 > **Last updated:** 2026-04-27
-> **Source incident:** PocketOS / Cursor / Railway 2026-04 — AI agent deleted production database in 9 seconds via blanket-permission token. Same architectural pattern existed in Example Finance App until this rule shipped.
-> **Project-level overrides:** `<project>/.claude/rules/data-protection.md` may add stricter constraints; never relax these.
+> **Source incident:** PocketOS / Railway 2026-04 — an automated coding assistant deleted a production database in 9 seconds via a blanket-permission token. Same architectural pattern existed in Example Finance App until this rule shipped.
+> **Project-level overrides:** The project's own `data-protection.md` rule file may add stricter constraints; never relax these.
 
 ---
 
 ## §1 — The threat model (what we're protecting against)
 
-1. **AI agent destroys production data** via reasoning error + admin-scoped MCP token + no confirmation step (PocketOS class).
-2. **Stale token leak** — token granted broad scope, agent uses for unrelated destructive op (Railway CLI token had volumeDelete authority).
+1. **An assistant destroys production data** via reasoning error + admin-scoped MCP token + no confirmation step (PocketOS class).
+2. **Stale token leak** — token granted broad scope, agent uses for unrelated destructive op (a Railway token had volumeDelete authority).
 3. **Backup-in-same-blast-radius** — platform-managed snapshots stored alongside live data; both die together.
 4. **Migration goes wrong on prod** — DDL applied without dev test; data destruction discovered after rollback window expires.
 5. **Recovery is theoretical** — backups exist on paper but never restore-tested; turn out to be unusable when needed.
@@ -37,7 +37,7 @@ Each of these is a real failure mode in 2026. Mitigations below are non-negotiab
 <project>-dev     Supabase project (everything else: testing, agent work, migrations)
 ```
 
-- AI agents work on `dev` by default. Prod requires user manual flag.
+- Assistants work on `dev` by default. Prod requires user manual flag.
 - Migrations applied to dev → tested → promoted to prod via PR review.
 - Production tokens NEVER stored in agent-accessible environment files in dev worktrees.
 
@@ -81,10 +81,10 @@ read-data-dev        → SELECT only on dev project
 read-data-prod       → SELECT only on prod project (rare; exports/audits)
 apply-migration-dev  → DDL on dev project only
 apply-migration-prod → DDL on prod project; user-flag required, expires 1h
-service-role-prod    → never accessible to AI agent
+service-role-prod    → never accessible to an assistant
 ```
 
-### §3.2 What AI agents may have
+### §3.2 What an assistant may have
 
 By default, AI session has access to:
 - `read-schema` (any project)
@@ -104,9 +104,9 @@ Rotate any token an LLM has seen the value of:
 
 ## §4 — Destructive operation gate
 
-### §4.1 Pre-commit hook (every project with the `.githooks` pack installed)
+### §4.1 Check at commit time (full edition only)
 
-> **Scope:** this hook lives in the tracked `.githooks` pack and fires only where a project has wired `core.hooksPath` to `.githooks` -- set up by the factory's scaffold, onboarding or setup steps, and NOT by updating the plugin. Where the hook is absent, the surviving Tier-2 control is the §4.2 AI-side confirmation gate (the agent must diff + surface destructive ops + wait for explicit confirmation before any `apply_migration`).
+> **Scope:** the full edition can wire this check into a project; this edition does not. Where the check is absent, the surviving Tier-2 control is the §4.2 AI-side confirmation gate (the agent must diff + surface destructive ops + wait for explicit confirmation before any `apply_migration`).
 
 Block commits whose SQL files in `supabase/migrations/` contain any of:
 
@@ -151,7 +151,7 @@ Step 4: Commit body: "Applied migration X. Advisors clean ✓"
         — or list the new findings explicitly
 ```
 
-**Tripwire:** any commit modifying `supabase/migrations/*.sql` whose message does NOT contain `Advisors:` (clean or finding-list) is incomplete. A pre-commit hook can enforce it by rejecting a migration commit whose message has no Advisors line.
+**Tripwire:** any commit modifying `supabase/migrations/*.sql` whose message does NOT contain `Advisors:` (clean or finding-list) is incomplete. A check at commit time can enforce it by rejecting a migration commit whose message has no Advisors line.
 
 ### §4.4 Audit log
 
@@ -199,8 +199,8 @@ User-facing components are user trust. **Never delete a component because it app
 ### §6.1 Forbidden
 
 ```
-git rm src/features/SomeCard.tsx           ❌
-git rm src/components/SomeWidget.tsx       ❌
+Deleting src/features/SomeCard            ❌
+Deleting src/components/SomeWidget        ❌
 ```
 
 …without explicit user approval logged in commit body.
@@ -213,15 +213,15 @@ If you find a component that displays fake/hardcoded data:
 2. **If real data isn't available yet**, gate behind a sparse-data check (per global §7) — render an empty state, NOT delete.
 3. **If the component is truly orphaned**, ask the project owner: "Component X is unused. Delete or archive?"
 
-### §6.3 Tripwire (in every project that has the `.githooks` pack installed)
+### §6.3 Tripwire (full edition only)
 
-> **Scope:** same install dependency as §4.1 -- this tripwire fires only where the `.githooks` pack is wired (scaffold, onboarding or setup; updating the plugin does not wire it). Where it is absent, the surviving process rule is §6.1 itself (never delete a user-facing component without explicit user approval logged in the commit body) -- a Tier-2 expectation the agent honors regardless of the hook.
+> **Scope:** same as §4.1 -- only the full edition can wire this check. Where it is absent, the surviving process rule is §6.1 itself (never delete a user-facing component without explicit user approval logged in the commit body) -- a Tier-2 expectation the agent honors regardless of the check.
 
-The hook refuses a commit that deletes files under `src/features/`, `src/components/` or `src/pages/` unless the commit message contains `[approved-deletion]`, and says "Component deletion requires [approved-deletion] flag in commit body".
+The check refuses a commit that deletes files under `src/features/`, `src/components/` or `src/pages/` unless the commit message contains `[approved-deletion]`, and says "Component deletion requires [approved-deletion] flag in commit body".
 
 ### §6.4 Lesson context
 
-April 2026: AI agent identified 22 components on Example Finance App as "fake" (rendered hardcoded numbers) and deleted them. the project owner pushed back: most were real components that just needed sparse-data gates added. Restoration cost ~6 hours. The mistake was deletion-as-default; the rule is gate-as-default.
+April 2026: an assistant identified 22 components on Example Finance App as "fake" (rendered hardcoded numbers) and deleted them. the project owner pushed back: most were real components that just needed sparse-data gates added. Restoration cost ~6 hours. The mistake was deletion-as-default; the rule is gate-as-default.
 
 ---
 
@@ -231,7 +231,7 @@ April 2026: AI agent identified 22 components on Example Finance App as "fake" (
 
 **Target by V2 launch of each project:**
 
-- Docker container for autonomous agent runs (factory dispatch scripts run inside containers, not directly on host)
+- Docker container for autonomous agent runs (runs happen inside containers, not directly on the host)
 - mitmproxy intercepting outbound API calls; whitelist of allowed destinations
 - Per-operation MCP tokens (not service-role admin)
 - Production secrets never mounted into agent worktree during dev
@@ -291,4 +291,4 @@ When in doubt: ASK BEFORE EXECUTING. Always.
 
 ---
 
-*Tripwire compliance: pre-commit hook, MCP wrapper, audit log, restore drill. All four required. Project READMEs declare tier compliance.*
+*Tripwire compliance: commit-time check, MCP wrapper, audit log, restore drill. All four required. Project READMEs declare tier compliance.*

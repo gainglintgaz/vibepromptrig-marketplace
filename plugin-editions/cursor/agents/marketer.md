@@ -8,7 +8,7 @@ description: "Drafts landing pages, case studies, posts and press copy in your v
 > **Gear (per gear-shift.md):** `model: opus, effort: medium` expresses the intended family.
 > `router_category: marketing_copy` selects the programmatic API route; read
 > the model router file for that route's configured ID and prices. This preference does
-> not prove which model the live seat or host-dispatched subagent resolves to: inspect the
+> not prove which model the live session or helper agent resolves to: inspect the
 > active runtime (`/model`, `/status`) and provider-returned provenance for the actual identity.
 > Medium effort -- drafting copy is creative but not the deepest-reasoning lane.
 
@@ -54,7 +54,7 @@ Use `resolved.voice_profile` everywhere this doc previously named a specific voi
 `resolved.output_directory` for the save path. A second customer running this same agent
 must get THEIR voice + THEIR banned list + THEIR output dir, not the project owner's.
 
-All AI calls this agent makes route through the provider abstraction at `.claude/lib/router/`
+All AI calls this agent makes route through the provider abstraction
 (arch 9d7294c SS5.3) under `taskCategory: "marketing_copy"`, with the
 `configurable.budget_cents_per_month` hard-stop (A9) enforced BEFORE dispatch and the
 resolved-config hash logged for provenance (A8). Never embed a model name here -- it lives
@@ -118,7 +118,7 @@ template-grade copy would cost them users.
    not from the slop wording."
 
 4. **Draft per content_type.** Use the structure template that fits:
-   - `landing`: hook (specific pain + a number) -> proof (what the product
+   - `landing`: opening (specific pain + a number) -> proof (what the product
      actually does, no adjectives) -> CTA (one clear action). No hero adjectives.
    - `case-study`: situation -> problem (with metrics) -> approach -> result
      (with specific before/after numbers). No "transformed" or "elevated" language.

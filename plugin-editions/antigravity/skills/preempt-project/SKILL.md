@@ -25,7 +25,7 @@ Read the target project path from arguments. Determine:
 
 ## Step 2: Load cross-project signal history
 
-For each explicitly configured project root, read `.claude/signal-log.jsonl` if it exists.
+For each explicitly configured project root, read `signal-log.jsonl` in its Antigravity folder if it exists.
 
 Exclude the target project's own log (it would have no signals yet for a new project).
 
@@ -45,16 +45,16 @@ Rank: CRITICAL signals first (REPEAT, SECURITY, RULE_VIOLATION), then HIGH (REWO
 
 ## Step 4: Load factory lessons relevant to this vertical
 
-Read `<factory-root>\.claude\rules\lessons.md`.
+Read `lessons.md` among the factory's rule files.
 Based on the declared vertical, select the 3-5 most relevant lessons:
 - fintech: lessons about money (BIGINT cents, no float), tax year integrity, RLS
 - saas: lessons about multi-tenant (no hardcoded UX values), Stripe patterns, churn
-- bookkeeping: lessons about document upload dedup, audit trails, fiscal period integrity
+- bookkeeping: lessons about duplicate documents, audit trails, fiscal period integrity
 - general: top 5 by frequency of reference in signal logs
 
 ## Step 5: Generate PREEMPTIVE_LESSONS.md
 
-Write to `<project_path>\.claude\PREEMPTIVE_LESSONS.md`:
+Write `PREEMPTIVE_LESSONS.md` in the project's Antigravity folder:
 
 ```markdown
 # PREEMPTIVE_LESSONS.md -- VibePromptRig
@@ -96,7 +96,7 @@ PREEMPT-PROJECT -- [project name]
   Signal events analyzed: [N]
   Top signals found: [list of types]
   Lessons injected: [N]
-  Output: [project_path]\.claude\PREEMPTIVE_LESSONS.md
+  Output: PREEMPTIVE_LESSONS.md in the project's Antigravity folder
 ```
 
 ## Rules

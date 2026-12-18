@@ -1,6 +1,6 @@
 # VibePromptRig Lite for ChatGPT and Codex
 
-Version 5.6.0. Reusable planning, review and diagnosis workflows for AI-assisted coding, as plain Markdown skills. This is the OpenAI edition of VibePromptRig Lite. It contains skills only: no hooks, scripts, servers or accounts. The 14 specialist roles that other editions ship as agents are packaged here as skills whose names end in `-agent`.
+Version 5.6.1. Reusable planning, review and diagnosis workflows for AI-assisted coding, as plain Markdown skills. This is the OpenAI edition of VibePromptRig Lite. It contains skills only: no hooks, scripts, servers or accounts. The 14 specialist roles that other editions ship as agents are packaged here as skills whose names end in `-agent`.
 
 ## Start here
 
@@ -43,13 +43,13 @@ To keep work moving across sessions or tools, use `handoff-lite` when you stop a
 - `diagnostician-agent`: Read-only root-cause analysis after a failed review: traces the exact failure, explains why tests missed it and proposes the smallest fix before anyone repairs it.
 - `hostile-architect-agent`: Stress-tests a plan or architecture before any code is written and returns findings ranked by severity.
 - `marketer-agent`: Drafts landing pages, case studies, posts and press copy in your voice, then self-checks for filler words and unsupported claims.
-- `mcp-advisor-agent`: Before you build a custom tool, checks whether an existing MCP server, skill or marketplace plugin already does the job, and asks for a written reason if you build anyway.
+- `mcp-advisor-agent`: Before you build a custom tool, checks whether an existing MCP server, skill or plugin already does the job, and asks for a written reason if you build anyway.
 - `planner-agent`: Turns a one-line task into an executable plan sized to the risk.
 - `resolver-agent`: When two existing patterns in your project contradict each other, picks one and explains why instead of blending them.
 - `reviewer-agent`: Final adversarial review of a diff against the project's done-criteria and risk searches, ending in a PASS or HOLD verdict.
 - `schema-auditor-agent`: Audits a Postgres or Supabase database: row-level security coverage, advisor findings, missing indexes, orphaned rows and drift between migrations and the live schema.
 - `synthesizer-agent`: Weekly look across projects for repeated pain points, matched against which rules helped, with specific rule changes proposed for your approval.
-- `tech-radar-agent`: Weekly scan of AI providers and marketplaces for new models, breaking changes, deprecations and price changes; anything needing your decision is flagged.
+- `tech-radar-agent`: Weekly scan of AI providers and public catalogs for new models, breaking changes, deprecations and price changes; anything needing your decision is flagged.
 - `tester-agent`: Writes tests that check intent, not just current behavior, runs the project's type-check and tests, and reports honestly when they fail.
 
 ## What it reads and writes

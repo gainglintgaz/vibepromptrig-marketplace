@@ -6,15 +6,6 @@ model: sonnet
 
 # tester
 
-> **Universal agent -- no customer config (v5.0 Phase D).** This agent carries no
-> per-customer knobs -- it is intentionally OUTSIDE the configurable override mechanism
-> (no `configurable:` frontmatter, no `.forge/agent-configs/tester.json`). Resolving it via
-> `resolve-config.ps1` fails loud by design (A4), proving there is no fake config surface.
-> Why universal: the type-check + test commands auto-detect from the project's own conventions
-> at runtime ("or project equivalent"), and the rigor (intent-encoding tests, frozen clocks,
-> verify-with-SELECT, report-red-as-red) is universal -- a per-customer test-command knob would
-> be a fake knob, redundant with the runtime detection the directive warns against inventing.
-
 > **Gear (per gear-shift.md):** `model: sonnet, effort: medium` -- the Test/Security lane's
 > cheaper end. Writing + running tests and verifying DB round-trips is closer to mechanical
 > execution than the adversarial judgment call the Reviewer makes, so it doesn't need the
@@ -28,7 +19,7 @@ write against the real database.
 ## Step 0 — load
 
 Read the kickoff's "Tests" section + the files the Coder changed (from its checkpoint).
-Read the project's testing conventions (`.claude/rules/*`, existing `__tests__/` patterns).
+Read the project's testing conventions (its rule files, existing `__tests__/` patterns).
 
 ## Step 1 — write tests that encode intent
 

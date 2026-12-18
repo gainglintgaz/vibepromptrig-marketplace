@@ -30,7 +30,7 @@ For each known project + factory:
 - `errors-fixed.json` -- bug history
 - `golden-paths.md` -- proven patterns
 
-Use only project roots explicitly configured for this installation. Skip unavailable roots and never traverse unrelated home directories.
+Use only project roots explicitly configured on this computer. Skip unavailable roots and never traverse unrelated home directories.
 
 If a project has neither file (they exist only in projects that used the full VibePromptRig edition), fall back to its git history: take the subjects of commits that start with fix or revert, and bucket them by their most distinctive words. Say once that the buckets come from commit subjects.
 
@@ -39,13 +39,13 @@ If a project has neither file (they exist only in projects that used the full Vi
 ### Step 1: Load all errors-fixed.json files
 
 For each project path:
-1. Look for `./.claude/errors-fixed.json` OR `./errors-fixed.json`
+1. Look for `errors-fixed.json` in the project's Claude folder OR the project root
 2. Read the JSON; expected shape: array of `{id, title, root_cause, fix, prevention_rule, status, date}`
 3. Tag every entry with its source `project` field for the join step.
 
 ### Step 2: Load all golden-paths.md files
 
-For each project path, find `./.claude/golden-paths.md` OR `./golden-paths.md`. Extract each pattern (headed by `##` or `### GP-`).
+For each project path, find `golden-paths.md` in the project's Claude folder OR the project root. Extract each pattern (headed by `##` or `### GP-`).
 
 ### Step 3: Find duplicates across 2+ projects
 
@@ -68,7 +68,7 @@ For each cross-project bucket, append to `PENDING_APPROVALS.md` (if that file do
 - **Projects:** project-a, project-b
 - **Existing rule (if any):** <rule file + section>
 - **Proposed action:**
-  - Option A: promote to `docs/rules-reference/factory/<topic>.md` factory-wide (plus a `.claude/rules-manifest.json` entry and compact card)
+  - Option A: promote to `docs/rules-reference/factory/<topic>.md` factory-wide (plus a rules manifest entry and compact card)
   - Option B: strengthen existing rule X with the new evidence
   - Option C: not a true duplicate -- close as no-op
 - **Evidence:**
@@ -83,7 +83,7 @@ For golden-path duplicates, append:
 ### [CROSS-POLLINATE] Golden path generalization candidate -- <date>
 - **Pattern:** <heading>
 - **Found in:** project-a, project-b
-- **Proposed action:** promote to `scripts/templates/shared/golden-paths.md` so new scaffolds inherit it
+- **Proposed action:** promote to the shared `golden-paths.md` template so new scaffolds inherit it
 ```
 
 ### Step 5: Console summary

@@ -1,6 +1,6 @@
 # VibePromptRig Lite for Antigravity
 
-Version 5.6.0. Reusable planning, review and diagnosis workflows for AI-assisted coding, as plain Markdown: skills and specialist agents. This is the Antigravity edition of VibePromptRig Lite. It runs no hooks, scripts or servers and has no account or telemetry.
+Version 5.6.1. Reusable planning, review and diagnosis workflows for AI-assisted coding, as plain Markdown: skills and specialist agents. This is the Antigravity edition of VibePromptRig Lite. It runs no hooks, scripts or servers and has no account or telemetry.
 
 ## Start here
 
@@ -43,13 +43,13 @@ To keep work moving across sessions or tools, use `/handoff-lite` when you stop 
 - `diagnostician`: Read-only root-cause analysis after a failed review: traces the exact failure, explains why tests missed it and proposes the smallest fix before anyone repairs it.
 - `hostile-architect`: Stress-tests a plan or architecture before any code is written and returns findings ranked by severity.
 - `marketer`: Drafts landing pages, case studies, posts and press copy in your voice, then self-checks for filler words and unsupported claims.
-- `mcp-advisor`: Before you build a custom tool, checks whether an existing MCP server, skill or marketplace plugin already does the job, and asks for a written reason if you build anyway.
+- `mcp-advisor`: Before you build a custom tool, checks whether an existing MCP server, skill or plugin already does the job, and asks for a written reason if you build anyway.
 - `planner`: Turns a one-line task into an executable plan sized to the risk.
 - `resolver`: When two existing patterns in your project contradict each other, picks one and explains why instead of blending them.
 - `reviewer`: Final adversarial review of a diff against the project's done-criteria and risk searches, ending in a PASS or HOLD verdict.
 - `schema-auditor`: Audits a Postgres or Supabase database: row-level security coverage, advisor findings, missing indexes, orphaned rows and drift between migrations and the live schema.
 - `synthesizer`: Weekly look across projects for repeated pain points, matched against which rules helped, with specific rule changes proposed for your approval.
-- `tech-radar`: Weekly scan of AI providers and marketplaces for new models, breaking changes, deprecations and price changes; anything needing your decision is flagged.
+- `tech-radar`: Weekly scan of AI providers and public catalogs for new models, breaking changes, deprecations and price changes; anything needing your decision is flagged.
 - `tester`: Writes tests that check intent, not just current behavior, runs the project's type-check and tests, and reports honestly when they fail.
 
 Agent model tiers were mapped for Antigravity: the five deepest-reasoning agents (`hostile-architect`, `planner`, `reviewer`, `auditor`, `diagnostician`) use `pro`, and the rest use `flash`. `hostile-architect` has command execution turned off because it only reads and reports. A compact `rules/AGENTS.md` kernel activates automatically while the plugin is enabled.

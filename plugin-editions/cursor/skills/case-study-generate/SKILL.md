@@ -31,13 +31,13 @@ Git history, README.md and BRIEF.md are the base. errors-fixed.json and signal-l
 
 For each source, harvest:
 
-1. **git log since last case study** -- check `docs/case-studies/<project>-*.md` for the
+1. **commits since the last case study** -- check `docs/case-studies/<project>-*.md` for the
    newest existing file; use its date as the start date. If none, use 90 days ago.
-2. **errors-fixed.json closed entries** -- read `<project>/.claude/errors-fixed.json`,
+2. **errors-fixed.json closed entries** -- read `errors-fixed.json` in the project's Cursor folder,
    filter status=CLOSED, sort by date desc
-3. **outcome-tracked commits** -- grep git log for `[rule: X]` entries; aggregate which
+3. **outcome-tracked commits** -- search the commit messages for `[rule: X]` entries; aggregate which
    rules paid off
-4. **signal-log highlights** -- read `<project>/.claude/signal-log.jsonl`, surface:
+4. **signal-log highlights** -- read `signal-log.jsonl` in the project's Cursor folder, surface:
    - APPROVAL signals (what worked)
    - High-severity REPEAT/BUG counts (what was hard)
 5. **BRIEF.md** -- read for the elevator pitch + current status

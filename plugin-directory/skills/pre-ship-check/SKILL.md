@@ -3,9 +3,9 @@ name: pre-ship-check
 description: On-demand checklist before you commit, merge or deploy: secrets, scope, tests, risky changes and a diff review. Reports PASS, FAIL or UNVERIFIED for each item. Read-only.
 ---
 
-# pre-ship-check: the guard hooks, as a checklist you run
+# pre-ship-check: the safety checks, as a checklist you run
 
-The full edition blocks risky actions automatically with hooks. This edition has none, so run this before you commit, merge or deploy. It reads and reports only.
+The full edition blocks risky actions automatically. This edition has none, so run this before you commit, merge or deploy. It reads and reports only.
 
 ## Steps
 

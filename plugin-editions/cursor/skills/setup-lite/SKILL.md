@@ -5,7 +5,7 @@ description: Set up a project for AI-assisted work with five questions. Writes a
 
 # setup-lite: five questions, two small files
 
-Use this once per project, from the project folder. It replaces the full edition's guided setup with a conversation. It installs nothing and runs no scripts.
+Use this once per project, from the project folder. It replaces the full edition's guided setup with a conversation. It adds no software and runs nothing.
 
 ## Steps
 
@@ -24,5 +24,5 @@ Use this once per project, from the project folder. It replaces the full edition
 ## Rules
 
 - Never invent facts about the project. Mark unknowns as "to confirm".
-- Do not run commands or install anything.
+- Do not run commands or add software.
 - Suggest the next steps: `status` to see where the project stands, `handoff-lite` when stopping.

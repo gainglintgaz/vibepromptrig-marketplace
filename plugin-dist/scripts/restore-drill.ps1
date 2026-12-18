@@ -18,6 +18,7 @@ param(
     [ValidateRange(1, 3650)]
     [int]$MaxAgeDays = 2,
     [switch]$DryRun,
+    [switch]$LocalDrill,
     [string]$ConfirmTarget
 )
 
@@ -33,6 +34,7 @@ if (-not (Test-Path -LiteralPath $engine -PathType Leaf)) {
 $nodeArgs = @($engine, '--target', $Target, '--max-age-days', [string]$MaxAgeDays)
 if ($ConfigPath) { $nodeArgs += @('--config-path', $ConfigPath) }
 if ($ConfirmTarget) { $nodeArgs += @('--confirm-target', $ConfirmTarget) }
+if ($LocalDrill) { $nodeArgs += '--local-drill' }
 if ($DryRun) { $nodeArgs += '--dry-run' }
 
 try {

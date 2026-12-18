@@ -15,9 +15,9 @@ description: "Find project rules that were never used or not edited in over six 
 
 ## Reads
 
-- `docs/rules-reference/factory/**/*.md` -- all current factory rules (plus the project's own `.claude/rules/*.md` if scanning a project)
+- `docs/rules-reference/factory/**/*.md` -- all current factory rules (plus the project's own rule files if scanning a project)
 - `docs/factory-effectiveness.md` -- per-rule invocation counts (from outcome-tracker). Optional: it exists only after measurements were generated. If it is absent, judge by edit age and references alone and say that invocation counts are unavailable.
-- The git history of the last 6 months for docs/rules-reference/factory/ and .claude/rules/ -- rule edit cadence (the factory corpus moved out of `.claude/rules/` in Context V2 Delivery 3; include both paths so pre-move history counts)
+- The git history of the last 6 months for docs/rules-reference/factory/ and the project's rules folder -- rule edit cadence (the factory corpus moved between the two in Context V2 Delivery 3; include both so history from before the move counts)
 - `factory_metrics.jsonl` -- last 30 days of outcome_scan events
 
 ## Detection criteria
@@ -56,8 +56,8 @@ for each rule_file:
 For each rule:
 - Grep the project instructions file for the rule's basename
 - Grep other rules in `docs/rules-reference/factory/**/*.md` for the basename
-- Grep `scripts/templates/packs/**/rules/` for the basename
-- Grep `.claude/agents/*.md` and `.claude/skills/**/SKILL.md` for the basename
+- Search the template packs' rules folders for the basename
+- Search the project's agents and skills for the basename
 - Sum into `rule.references_to_count`
 
 ### Step 3: Outcome data
@@ -69,7 +69,7 @@ Read `docs/factory-effectiveness.md` table, extract per-rule invocations.
 ```
 for each rule:
   if rule.required == true: SKIP (cannot be archived; promoted to factory baseline)
-  invocations = factory_effectiveness[rule.name] or 0
+  invocations = factory_effectiveness[rule basename] or 0
   age_months = (now - rule.last_edit) / 30
   references = rule.references_to_count
 
@@ -92,7 +92,7 @@ Append to `PENDING_APPROVALS.md`:
 - **Last edit:** <iso-date> (<N> months ago)
 - **Invocations (90d):** 0
 - **References elsewhere:** 0
-- **Proposed action:** archive to docs/rules-reference/archived/<file>.md and remove its `.claude/rules-manifest.json` entry (the corpus directory must match the manifest one-to-one)
+- **Proposed action:** archive to docs/rules-reference/archived/<file>.md and remove its entry in the rules manifest (the corpus directory must match the manifest one-to-one)
 - **Override:** if this rule is intentionally dormant (e.g., a contingency rule
   for a feature not yet shipped), add a frontmatter field
   `decay_exempt: true` with a one-line reason and re-run the scan.
@@ -129,4 +129,4 @@ One `rule_decay_scan` event appended to `factory_metrics.jsonl`.
 
 ## Privacy
 
-No user data involved. Rule files are repo-internal. Git log is local.
+No user data involved. Rule files are repo-internal. The git history is local.

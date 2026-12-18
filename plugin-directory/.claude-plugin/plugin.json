@@ -1,7 +1,7 @@
 {
   "name": "vibepromptrig-lite",
-  "version": "5.6.0",
-  "description": "VibePromptRig Lite gives AI coding assistants reusable planning, review and diagnosis skills and specialist agents as plain Markdown. It runs no hooks or scripts. The full edition with project setup, guard hooks and forge tools installs from the publisher's own marketplace.",
+  "version": "5.6.1",
+  "description": "VibePromptRig Lite gives coding assistants reusable planning, review and diagnosis skills and specialist agents as plain Markdown. It contains no code. A full edition with project setup and automatic safety checks is available from the publisher.",
   "author": {
     "name": "gainglintgaz"
   },

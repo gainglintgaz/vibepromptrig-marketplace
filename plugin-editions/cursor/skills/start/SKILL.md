@@ -10,12 +10,12 @@ description: "See one short screen at the start of a session: goal, how you will
 ## When
 
 At the start of a session, or whenever you lose track of what this session is for. In the full
-edition the session-start hook prints this screen by itself when the files below exist; this skill
-is the same thing for tools without hooks, and it is how the goal gets written down.
+edition this screen prints by itself when the files below exist; this skill
+is the same thing for every other edition, and it is how the goal gets written down.
 
 ## 1. Read, never write yet
 
-Read what exists. Skip anything missing; never open secret or credential files.
+Read what exists. Skip anything missing; never open files that hold secrets.
 
 | Shows | Comes from |
 |---|---|
@@ -65,7 +65,7 @@ When an approach has failed, offer to **append** one line. Never edit or delete 
 never write a key, token or password. Make sure `.gitignore` lists the file.
 
 ```json
-{"error_signature":"TypeError: x is undefined in list render","approach":"added optional chaining","why_failed":"the list is still empty on first render","commit_base":"<git rev-parse HEAD>","date":"2026-12-08"}
+{"error_signature":"TypeError: x is undefined in list render","approach":"added optional chaining","why_failed":"the list is still empty on first render","commit_base":"<the current full commit>","date":"2026-12-08"}
 ```
 
 Starting a new task: show the old goal, ask whether to replace it, and change nothing until the

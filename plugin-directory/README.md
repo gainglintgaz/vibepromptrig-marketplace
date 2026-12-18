@@ -1,16 +1,16 @@
 # VibePromptRig Lite
 
-Reusable planning, review and diagnosis workflows for AI-assisted development, as plain Markdown. This is the Claude plugin directory edition of VibePromptRig. It contains skills and specialist agents only. It runs no hooks, no scripts and no programs, pre-approves no tools, makes no network calls of its own, and reads no credentials.
+Reusable planning, review and diagnosis workflows for AI-assisted development, as plain Markdown. This is the Claude plugin directory edition of VibePromptRig. It contains skills and specialist agents only. It contains no code, starts nothing by itself, makes no network calls of its own, and asks before it uses any tool.
 
-This README describes VibePromptRig Lite 5.6.0.
+This README describes VibePromptRig Lite 5.6.1.
 
 ## Start here
 
 Three skills cover most work. Run each as `/vibepromptrig-lite:<skill>`.
 
-1. `second-look`: when a review or fix has failed, get written prompts for two or more other AI tools (Grok, Codex, Antigravity, Claude) to diagnose the same problem independently, plus a file to compare their answers.
+1. `second-look`: when a review or fix has failed, get written questions you can take to two or more other models for an independent diagnosis, plus a file to compare their answers.
 2. `architect-probe`: before building something risky or unclear, stress-test the plan and record the decisions in one spec.
-3. `next`: after any milestone, get the current state, the exact next commands and a recommendation.
+3. `next`: after any milestone, get the current state, the exact next steps and a recommendation.
 
 New project? Run `setup-lite` first. Stopping for the day or out of usage? Run `handoff-lite`, then `resume-lite` when you come back.
 
@@ -43,7 +43,7 @@ Skills (run as `/vibepromptrig-lite:<skill>`):
 - `pre-ship-check`: On-demand checklist before you commit, merge or deploy: secrets, scope, tests, risky changes and a diff review.
 - `relay-lite`: Hand a task to another AI tool, or answer one, through a shared folder of files in the project.
 
-Agents (Claude Code picks them by task, or ask for one by name):
+Specialist roles (chosen by task, or ask for one by name):
 
 - `auditor`: Pre-ship audit: checks the build, tests, risky-pattern searches and registry freshness, then reports a structured pass or fail block.
 - `coder`: Implements exactly the approved plan with small, additive changes and one commit per step.
@@ -51,37 +51,37 @@ Agents (Claude Code picks them by task, or ask for one by name):
 - `diagnostician`: Read-only root-cause analysis after a failed review: traces the exact failure, explains why tests missed it and proposes the smallest fix before anyone repairs it.
 - `hostile-architect`: Stress-tests a plan or architecture before any code is written and returns findings ranked by severity.
 - `marketer`: Drafts landing pages, case studies, posts and press copy in your voice, then self-checks for filler words and unsupported claims.
-- `mcp-advisor`: Before you build a custom tool, checks whether an existing MCP server, skill or marketplace plugin already does the job, and asks for a written reason if you build anyway.
+- `mcp-advisor`: Before you build a custom tool, checks whether an existing MCP server, skill or plugin already does the job, and asks for a written reason if you build anyway.
 - `planner`: Turns a one-line task into an executable plan sized to the risk.
 - `resolver`: When two existing patterns in your project contradict each other, picks one and explains why instead of blending them.
 - `reviewer`: Final adversarial review of a diff against the project's done-criteria and risk searches, ending in a PASS or HOLD verdict.
 - `schema-auditor`: Audits a Postgres or Supabase database: row-level security coverage, advisor findings, missing indexes, orphaned rows and drift between migrations and the live schema.
 - `synthesizer`: Weekly look across projects for repeated pain points, matched against which rules helped, with specific rule changes proposed for your approval.
-- `tech-radar`: Weekly scan of AI providers and marketplaces for new models, breaking changes, deprecations and price changes; anything needing your decision is flagged.
+- `tech-radar`: Weekly scan of AI providers and public catalogs for new models, breaking changes, deprecations and price changes; anything needing your decision is flagged.
 - `tester`: Writes tests that check intent, not just current behavior, runs the project's type-check and tests, and reports honestly when they fail.
 
-Every skill and agent is an instruction file. When one of them wants to read your project, search it, or run a command such as reading the git history, Claude asks for your approval in the normal way. Nothing is approved in advance.
+Everything here is an instruction file. When one of them needs to read your project, search it or look at its history, Claude asks for your approval in the normal way. Nothing is approved in advance.
 
 ## What is not included
 
-The full edition adds project setup, context checkups, session handoff, an operating-mode switch, a status dashboard, guard hooks that stop destructive SQL and git commands, and the forge command-line tools. Those parts run packaged scripts, so they are not part of this edition. Lite has Markdown versions of several of them (`setup-lite`, `status`, `handoff-lite`, `resume-lite` and `pre-ship-check`) that do the same job by asking and reading, without scripts or guard hooks:
+The full edition adds project setup, context checkups, session handoff, an operating-mode switch, a status dashboard, and automatic checks that stop destructive database and repository actions. Those parts need packaged code, so they are not part of this edition. Lite has Markdown versions of several of them (`setup-lite`, `status`, `handoff-lite`, `resume-lite` and `pre-ship-check`) that do the same job by asking and reading. Left out:
 
-- `checkup`: skill; runs scripts/forge/checkup.mjs
-- `gear`: skill; reads the packaged model router and logs through a script
-- `handoff`: skill; runs scripts/forge/session-context.mjs
-- `import-history`: skill; runs scripts/forge/session-context.mjs
-- `migrate-existing-projects`: skill; runs the onboarding script
-- `project-author`: skill; runs scripts/forge/project-author.mjs
-- `project-goal`: skill; runs scripts/forge/checkup.mjs
-- `relay`: skill; runs scripts/forge/relay.mjs and scripts/forge/dispatch.mjs; relay-lite is the Markdown version
-- `refresh-context`: skill; runs scripts/forge/refresh-context.mjs
-- `resume`: skill; runs scripts/forge/session-context.mjs
-- `setup`: skill; installs rule cards and hooks through packaged scripts
-- `truth-audit`: skill; runs scripts/forge/checkup.mjs
-- `outcome-tracker`: agent; runs scripts/extract-rule-outcomes.ps1
-- `dashboard`: command; runs scripts/dashboard.mjs
-- `mode`: command; runs scripts/forge.ps1
-- `ship`: command; runs the ship-execute workflow script
+- `checkup`: skill; needs the packaged project checks
+- `gear`: skill; reads the packaged model router
+- `handoff`: skill; needs the packaged session tools
+- `import-history`: skill; needs the packaged session tools
+- `migrate-existing-projects`: skill; needs the packaged onboarding tools
+- `project-author`: skill; needs the packaged project tools
+- `project-goal`: skill; needs the packaged project checks
+- `relay`: skill; needs the packaged relay tools; relay-lite is the Markdown version
+- `refresh-context`: skill; needs the packaged context tools
+- `resume`: skill; needs the packaged session tools
+- `setup`: skill; writes rule cards and safety checks into the project
+- `truth-audit`: skill; needs the packaged project checks
+- `outcome-tracker`: agent; needs the packaged outcome report
+- `dashboard`: command; needs the packaged dashboard
+- `mode`: command; needs the packaged profile switch
+- `ship`: command; needs the packaged ship workflow
 
 ## The full edition
 
@@ -97,7 +97,7 @@ Claude Code, or another Claude product that loads plugins with skills and agents
 
 ## Data handling
 
-This edition contains no code. It sends nothing anywhere and stores nothing by itself. Some agents (for example `tech-radar`, `marketer` and `hostile-architect`) ask Claude to search or read web pages with Claude Code's own web tools; those requests follow your permission settings. Files that a skill asks Claude to write (for example a spec or a lessons file) are written into your project, after your approval.
+This edition contains no code. It sends nothing anywhere and stores nothing by itself. Some agents (for example `tech-radar`, `marketer` and `hostile-architect`) ask Claude to search or read web pages with its own web tools; those requests follow the permissions you have given. Files that a skill asks Claude to write (for example a spec or a lessons file) are written into your project, after your approval.
 
 Privacy policy: `PRIVACY.md`. Terms of use: `TERMS.md`. Both ship in this plugin.
 

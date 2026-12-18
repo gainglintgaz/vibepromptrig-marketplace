@@ -351,9 +351,12 @@ function toolFailure(result, label) {
 // `copy --files-from` of a whole 92-file backup set took 204 s. The old one-call-per-file flow made
 // ~140 calls per provider (46 artifacts + 46 sidecars up, 46 sidecar cats, 46 ciphertext read-backs),
 // so a single call past its per-attempt cap failed the provider (runs 2026-12-05 20:13 and 21:12)
-// even though every byte had landed. Now: one batched upload, one receipt upload, one listing and
-// ONE batched read-back; every check that existed before (presence, exact sidecar bytes, exact
-// receipt bytes, ciphertext SHA-256) is still made, locally, on the downloaded copies.
+// even though every byte had landed. Now: one batched upload, one receipt upload and ONE batched
+// read-back; every check that existed before (presence, exact sidecar bytes, exact receipt bytes,
+// ciphertext SHA-256) is still made, locally, on the downloaded copies.
+// No remote listing (run 2026-12-06 17:47): a recursive `lsf` of the custody folder took 328 s for
+// 851 files on Proton and grows with every retained backup, so it blew its 3-minute read cap while
+// every file had landed. Presence is checked on the read-back directory instead.
 function remoteRelative(name) {
   const rel = String(name);
   if (!rel || rel.includes('..') || /^[\\/]/.test(rel) || /^[A-Za-z]:/.test(rel)) throw new Error('unsafe artifact name');
@@ -388,17 +391,15 @@ async function uploadAndVerify(rclonePath, provider, { artifacts, receiptFile, r
     const receiptCopy = await runRclone(rclonePath, ['copyto', receiptFile, `${remoteDir}/${receiptName}`, '--progress=false'], UPLOAD_TIMEOUT_MS);
     if (receiptCopy.error || receiptCopy.status !== 0) throw toolFailure(receiptCopy, 'receipt upload');
 
-    const listing = await runRclone(rclonePath, ['lsf', remoteDir, '--files-only', '--recursive']);
-    if (listing.error || listing.status !== 0) throw toolFailure(listing, 'verification listing');
-    const remoteFiles = new Set(String(listing.stdout || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean));
-    for (const name of [...uploads.map((u) => u.remoteName), receiptName]) {
-      if (!remoteFiles.has(name)) throw new Error(`verification missing ${name}`);
-    }
-
+    const expected = [...uploads.map((u) => u.remoteName), receiptName];
     mkdirSync(readDir, { recursive: true });
-    writeFileSync(readList, `${[...uploads.map((u) => u.remoteName), receiptName].join('\n')}\n`, 'utf8');
+    writeFileSync(readList, `${expected.join('\n')}\n`, 'utf8');
     const readBack = await runRclone(rclonePath, ['copy', remoteDir, readDir, '--files-from', readList, '--no-traverse', '--progress=false'], UPLOAD_TIMEOUT_MS);
     if (readBack.error || readBack.status !== 0) throw toolFailure(readBack, 'ciphertext read-back');
+    // Presence is proven by the read-back, whatever rclone's exit code says about a missing entry.
+    for (const name of expected) {
+      if (!existsSync(join(readDir, name))) throw new Error('verification missing an uploaded file');
+    }
     for (const artifact of artifacts) {
       const sidecarCopy = join(readDir, `${artifact.name}.sha256`);
       if (!existsSync(sidecarCopy) || readFileSync(sidecarCopy, 'utf8') !== readFileSync(artifact.sidecar_path, 'utf8')) {
@@ -427,7 +428,9 @@ async function publishVerifiedReceipt(rclonePath, remoteDir, receiptFile, receip
   const remoteReceipt = `${remoteDir}/${receiptName}`;
   const copy = await runRclone(rclonePath, ['copyto', receiptFile, remoteReceipt, '--progress=false'], UPLOAD_TIMEOUT_MS);
   if (copy.error || copy.status !== 0) throw toolFailure(copy, 'verified receipt upload');
-  const readBack = await runRclone(rclonePath, ['cat', remoteReceipt]);
+  // Upload cap, not the 3-minute read cap: Proton resolves a path by listing its folder, so even a
+  // one-file `cat` grows with retained backups (82 s, 112 s, then >180 s on 2026-12-06).
+  const readBack = await runRclone(rclonePath, ['cat', remoteReceipt], UPLOAD_TIMEOUT_MS);
   if (readBack.error || readBack.status !== 0 || String(readBack.stdout || '') !== readFileSync(receiptFile, 'utf8')) {
     throw toolFailure(readBack, 'verified custody receipt read-back');
   }

@@ -1,10 +1,10 @@
 # Privacy policy: VibePromptRig Lite
 
-Effective 2026-11-19. Applies to the plugin vibepromptrig-lite, version 5.6.0 and later until replaced.
+Effective 2026-11-19. Applies to the plugin vibepromptrig-lite, version 5.6.1 and later until replaced.
 
 ## What this plugin is
 
-VibePromptRig Lite is a set of Markdown instruction files (skills and agents) that Cursor reads. It contains no code, runs no hooks or scripts, and has no server, account, analytics or telemetry. The publisher operates no service that receives your data.
+VibePromptRig Lite is a set of Markdown instruction files (skills and agents) that Cursor reads. It contains no code, starts nothing by itself, and has no server, account, analytics or telemetry. The publisher operates no service that receives your data.
 
 ## What it collects
 
@@ -12,11 +12,11 @@ Nothing. The publisher does not receive your files, prompts, git history, names,
 
 ## What it can read
 
-When you run a skill or agent, Cursor may read files in the project folder you opened, and read-only git output such as commit subjects and author names, because the instructions ask it to. That reading happens inside your own Cursor session, under your permission settings. Files are written only after you approve them.
+When you run a skill or agent, Cursor may read files in the project folder you opened, and read-only git output such as commit subjects and author names, because the instructions ask it to. That reading happens inside your own Cursor session, under the permissions you have given. Files are written only after you approve them.
 
 ## Where your data goes
 
-Anything you and Cursor process in a session is handled by your model provider under your model provider's own terms and privacy policy. A few agents (for example tech-radar) ask Cursor to search the web with Cursor's own tools; those requests follow your permission settings. This plugin adds no other network destination.
+Anything you and Cursor process in a session is handled by your model provider under your model provider's own terms and privacy policy. A few agents (for example tech-radar) ask Cursor to search the web with Cursor's own tools; those requests follow the permissions you have given. This plugin adds no other network destination.
 
 ## Children
 

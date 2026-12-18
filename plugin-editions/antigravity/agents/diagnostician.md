@@ -34,7 +34,7 @@ read-only diagnosis that asked "trace the path and explain why the tests passed"
   `ROOT-CAUSE.md` (path below). `Write` exists only for that one file.
 - **The shell is read-only:** read git history, diffs, file contents at a commit and file
   lists, search tracked files, and run the project's existing test commands. No switching
-  branches, resetting, committing, pushing, stashing, installs, network calls, MCP tools or credentials.
+  branches, resetting, committing, pushing, stashing, adding software, network calls, MCP tools or reading secrets.
 - **You are not the author.** If your context shows you wrote any of the commits under review,
   stop and return `head_sha` as an empty string so the pipeline refuses the repair.
 - **The reviewer's probe is the specification.** Start from the failing probe or blocker, not

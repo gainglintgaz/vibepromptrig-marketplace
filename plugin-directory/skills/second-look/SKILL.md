@@ -45,7 +45,7 @@ read-only outside diagnosis that asked "trace the path and explain why the tests
    ```text
    You are an independent, read-only diagnostician. You did not write this code.
    Repository: <repo name>, frozen review head <review sha>. Read code only at that revision: file contents at that commit,
-   its file list, a search of its tracked files, and its history. Do not edit files, install packages, use MCP tools, use the network, or read credentials or environment
+   its file list, a search of its tracked files, and its history. Do not edit files, add software, use MCP tools, use the network, or read secrets or environment
    files. Write only to docs/diagnosis/<review-id>/<tool>/ROOT-CAUSE.md.
    The failing review (the probe is the specification):
    <blockers and probes, verbatim>
@@ -99,7 +99,7 @@ waiver. Do this without waiting to be asked. It needs no failing review and no `
      "reviewed_at": "2026-01-05T14:00:00Z",
      "author_hypothesis": "The retry is safe because the insert is idempotent.",
      "reviewer_hypothesis": "A second retry writes a duplicate row.",
-     "reproduce": "the retry test in tests/retry.test.mjs"
+     "reproduce": "the retry test in the tests folder"
    }
    ```
 
@@ -144,7 +144,7 @@ waiver. Do this without waiting to be asked. It needs no failing review and no `
 5. **Report.** Say `Independent review: <reviewer model>, pass or hold` or `owner waiver: <source>`.
    With neither, say the work is not done and what is missing. A new commit needs a new verdict.
 
-If the project has the completion tools (`tools/` or `scripts/completion/`), they enforce this: the
+If the project has the completion tools (usually in its `tools/` folder), they enforce this: the
 receipt generator needs the risk class with a verdict file or a waiver file and
 refuses without one, and the review gate's card command adds the card for you.
 Without them, follow the steps above by hand. Either way these records show what was written down;

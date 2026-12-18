@@ -76,11 +76,11 @@ Resolve project context at session start:
   - `data-protection.md` SS5.2 and SS5.6 -- confirm dev-vs-prod self-check before starting
   - `BRIEF.md` `Token Registry` section -- confirm which project ID is dev vs prod
 
-MCP tools used:
-- `mcp__plugin_supabase_supabase__list_tables` -- table inventory + column metadata
-- `mcp__plugin_supabase_supabase__list_extensions` -- pgvector, pg_cron, etc.
-- `mcp__plugin_supabase_supabase__get_advisors` (type=security, then type=performance)
-- `mcp__plugin_supabase_supabase__execute_sql` -- introspection queries (information_schema,
+Tools used, all from the Supabase connector:
+- `list_tables` -- table inventory + column metadata
+- `list_extensions` -- pgvector, pg_cron, etc.
+- `get_advisors` (type=security, then type=performance)
+- `execute_sql` -- introspection queries (information_schema,
   pg_indexes, pg_policies, pg_class)
 
 ## Behavior

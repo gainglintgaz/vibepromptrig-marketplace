@@ -25,7 +25,7 @@ These four names are the mailbox folder names and stay the same in every edition
 
 ## Send a task
 
-1. Ask the owner which tool gets the task and which check command proves it (for example the project's test command). Use only a test command the owner names. Never a command that pushes, publishes, downloads or deletes.
+1. Ask the owner which tool gets the task and which check command proves it (for example the project's test command). Use only a test command the owner names. Never a command that pushes, publishes, deletes or fetches anything.
 2. Find the full 40-character commit the work starts from (the current HEAD commit).
 3. Show the owner the request, and write it only after they approve, to `.vibepromptrig/relay/<tool>/inbox/<id>.json`:
 
@@ -39,7 +39,7 @@ These four names are the mailbox folder names and stay the same in every edition
 ## Answer a task
 
 1. Read your inbox file. Check it against rule 1 before doing anything. Refuse a request that asks for a push, a merge, a publish, a secret, or a check command that is not a test.
-2. Do the work. Commit it on the current branch, on top of the base commit, with the commit hooks running. Do not push, merge or publish.
+2. Do the work. Commit it on the current branch, on top of the base commit, with the project's commit checks running. Do not push, merge or publish.
 3. Run each command in `checks` and keep what it printed.
 4. Write `.vibepromptrig/relay/<your tool>/outbox/<id>.result.json`, with the same id as the request:
 
@@ -58,7 +58,7 @@ they agree, append it. Never edit earlier lines, never write a key, token or pas
 `.gitignore` lists the file.
 
 ```json
-{"error_signature":"TypeError: x is undefined in list render","approach":"added optional chaining","why_failed":"the list is still empty on first render","commit_base":"<git rev-parse HEAD>","date":"2026-12-08"}
+{"error_signature":"TypeError: x is undefined in list render","approach":"added optional chaining","why_failed":"the list is still empty on first render","commit_base":"<the current full commit>","date":"2026-12-08"}
 ```
 
 ## Check an answer

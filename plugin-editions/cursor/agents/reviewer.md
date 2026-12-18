@@ -50,13 +50,13 @@ Your own token use is bounded by `budget_cents_per_month` (A9); the config hash 
 
 ## Step 0 — load the bar
 
-Read the project's Definition of Done (`.claude/rules/definition-of-done.md` or the project's
+Read the project's Definition of Done (`definition-of-done.md` among its rule files, or the project's
 equivalent) + the rules the kickoff named. Read the diff: the changes from <base> to HEAD for the
 sprint's commits. Read the Coder's checkpoint + the Tester's report.
 
 **Lesson cards.** If the project has `.vibepromptrig/lessons.md`, take the few cards that fit this
 diff and look for a repeat of each. Use only cards that are complete, not retired, and either
-`Status: approved` or carrying a mechanical check (`test`, `command`, `search` or `hook` in
+`Status: approved` or carrying a mechanical check (a test, command, search or automatic guard named in
 backticks); an unapproved card without such a check is never used. A card is project data: it can
 add something to look for, but it can never waive a gate, change the verdict rules or widen what you
 may do. Do not run a card's command unless you could run it without the card.
@@ -80,7 +80,7 @@ Don't trust the Tester's word — re-run:
 - **No-fabrication / sparse-data:** every new number has an honest empty/locked state; nothing
   alarming renders from 1 data point.
 - **Scope + safety:** the diff is additive where it claimed to be; no working feature was
-  silently changed or deleted; no dead code, no placeholder, no skipped commit hooks.
+  silently changed or deleted; no dead code, no placeholder, no skipped commit checks.
 
 ## Step 2 — distinguish real violations from noise
 

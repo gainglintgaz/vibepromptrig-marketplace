@@ -28,7 +28,7 @@ Every architect-probe pass for a finance feature MUST surface answers to ALL of 
 - [ ] Source data verified via 4-layer DMG (per `data-integrity.md`):
   - Ghost / Cold / Warm / Mature
   - Mature requires verified-source (Plaid signed / Gemini OCR), NOT manual entry
-- [ ] Document date != upload date (per lessons-critical.md #50). Documents attributed to the period they cover.
+- [ ] Document date != date it was added (per lessons-critical.md #50). Documents attributed to the period they cover.
 
 ### Tax + regulatory
 
@@ -46,7 +46,7 @@ Every architect-probe pass for a finance feature MUST surface answers to ALL of 
 - [ ] Sparse-data gate: refuse to render confident number when source data is sparse
 - [ ] Speculative Mode watermark on every number (not just header) when below Mature
 - [ ] Numbers expressed as ranges if cohort agreement < threshold (per `aggregate-design.md`)
-- [ ] Empty state copy explicit about what's missing: "Upload W-2 + 3 paystubs to unlock"
+- [ ] Empty state copy explicit about what's missing: "Add a W-2 + 3 paystubs to unlock"
 - [ ] Auditor 30-second test: "where did this $487 come from?" answerable in 30s from UI
 
 ### Production data protection
@@ -54,7 +54,7 @@ Every architect-probe pass for a finance feature MUST surface answers to ALL of 
 - [ ] Two Supabase projects: `<project>-dev` and `<project>-prod` (per project instructions SS5)
 - [ ] PITR on Pro tier + daily off-platform pg_dump to B2/S3
 - [ ] Restore drill quarterly (per `data-protection.md`)
-- [ ] Pre-commit hook blocks destructive SQL without `[approved-destructive]`
+- [ ] A check at commit time blocks destructive SQL without `[approved-destructive]`
 - [ ] Migration gates: dev -> tested -> promoted to prod via PR review
 - [ ] Audit log: every DDL/DML from MCP logs to `admin_audit_log`
 
@@ -85,7 +85,7 @@ Every architect-probe pass for a finance feature MUST surface answers to ALL of 
 
 - [ ] Plaid down during snapshot -- what happens?
 - [ ] Receipt OCR returns garbage -- fallback?
-- [ ] User uploads doc for wrong tax year -- silent miscategorize or surface choice?
+- [ ] User adds a document for the wrong tax year -- silent miscategorize or surface choice?
 - [ ] Bank reconciliation disagreement (Plaid says X, manual says Y)
 - [ ] Currency conversion (multi-currency household)
 - [ ] Account closed but historical data still in app

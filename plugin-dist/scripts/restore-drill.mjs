@@ -19,12 +19,13 @@
 // Usage:
 //   node restore-drill.mjs --target example-finance-app-prod --dry-run
 //   node restore-drill.mjs --target example-finance-app-prod --confirm-target example-finance-app-prod
+//   node restore-drill.mjs --target example-finance-app-prod --local-drill --confirm-target example-finance-app-prod
 //   node restore-drill.mjs --target example-finance-app-prod --dry-run --max-age-days 2
 //
 // Exit codes: 0 = drill passed (or dry-run / nothing-to-do), non-zero = failure.
 
-import { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { join, dirname, basename, delimiter } from 'node:path';
+import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { join, dirname, basename, delimiter, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
@@ -121,8 +122,45 @@ function writeRunSummary(status, detail) {
   } catch { /* never let logging crash the host */ }
 }
 
-// Fail-loud: print to stderr, write a fail run-summary row, exit non-zero.
+// Teardown state for --local-drill ephemeral PostgreSQL & Storage archive dirs.
+let activeLocalPg = null;
+let activeLocalStorageDir = null;
+function stopLocalResources() {
+  if (activeLocalPg) {
+    const pg = activeLocalPg;
+    activeLocalPg = null;
+    try {
+      spawnSync(pg.pgCtlPath, ['-D', pg.pgdata, '-m', 'immediate', 'stop'], {
+        encoding: 'utf8', windowsHide: true, shell: false, timeout: 15_000, killSignal: 'SIGKILL',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch { /* best-effort shutdown */ }
+    if (pg.runDir && dirname(resolve(pg.runDir)) === resolve(workDir) && /^local-pg-/.test(basename(pg.runDir))) {
+      try { rmSync(pg.runDir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
+    }
+  }
+  if (activeLocalStorageDir) {
+    const stDir = activeLocalStorageDir;
+    activeLocalStorageDir = null;
+    if (dirname(resolve(stDir)) === resolve(workDir) && /^local-storage-/.test(basename(stDir))) {
+      try { rmSync(stDir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
+    }
+  }
+}
+
+process.on('exit', stopLocalResources);
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  try {
+    process.on(sig, () => {
+      stopLocalResources();
+      process.exit(130);
+    });
+  } catch { /* signal unsupported */ }
+}
+
+// Fail-loud: print to stderr, stop local drill resources, write a fail run-summary row, exit non-zero.
 function fail(detail, code = 1) {
+  stopLocalResources();
   process.stderr.write(`[FAIL] ${detail}\n`);
   writeRunSummary('fail', detail);
   process.exit(code);
@@ -134,11 +172,15 @@ function hasFlag(flag) { return process.argv.includes(flag); }
 
 const target = argVal('--target');
 const dryRun = hasFlag('--dry-run');
+const localDrill = hasFlag('--local-drill');
 let configPath = argVal('--config-path');
 const confirmTarget = argVal('--confirm-target');
 const rclonePath = argVal('--rclone-path') || 'rclone';
 const agePath = argVal('--age-path') || 'age';
 const psqlPath = argVal('--psql-path') || 'psql';
+const initdbPath = argVal('--initdb-path') || 'initdb';
+const pgCtlPath = argVal('--pg-ctl-path') || 'pg_ctl';
+const pgIsReadyPath = argVal('--pg-isready-path') || 'pg_isready';
 const maxAgeDaysArg = argVal('--max-age-days');
 const maxAgeDays = maxAgeDaysArg != null ? Number(maxAgeDaysArg) : 2;
 
@@ -191,24 +233,26 @@ const expectedStagingHost = stagingHostEnv ? process.env[stagingHostEnv] : '';
 const expectedStagingProject = stagingProjectEnv ? process.env[stagingProjectEnv] : '';
 const sourceUri = sourceUriEnv ? process.env[sourceUriEnv] : '';
 
-if (!stagingUriEnv || !stagingUri) fail(`staging database env ${stagingUriEnv || '<missing>'} is not set`);
-if (!stagingHostEnv || !expectedStagingHost) fail(`staging host env ${stagingHostEnv || '<missing>'} is not set`);
-if (!stagingProjectEnv || !expectedStagingProject) fail(`staging project env ${stagingProjectEnv || '<missing>'} is not set`);
-if (!sourceUriEnv || !sourceUri) fail(`source database env ${sourceUriEnv || '<missing>'} is not set for restore safety comparison`);
+if (!localDrill) {
+  if (!stagingUriEnv || !stagingUri) fail(`staging database env ${stagingUriEnv || '<missing>'} is not set`);
+  if (!stagingHostEnv || !expectedStagingHost) fail(`staging host env ${stagingHostEnv || '<missing>'} is not set`);
+  if (!stagingProjectEnv || !expectedStagingProject) fail(`staging project env ${stagingProjectEnv || '<missing>'} is not set`);
+  if (!sourceUriEnv || !sourceUri) fail(`source database env ${sourceUriEnv || '<missing>'} is not set for restore safety comparison`);
 
-const stagingEndpoint = parsePostgresEndpoint(stagingUri, 'staging database');
-const sourceEndpoint = parsePostgresEndpoint(sourceUri, 'source database');
-if (stagingEndpoint.host !== expectedStagingHost.trim().toLowerCase()) {
-  fail('staging database host does not match the configured restore allowlist');
-}
-if (!stagingEndpoint.project || stagingEndpoint.project !== expectedStagingProject.trim().toLowerCase()) {
-  fail('staging database project does not match the configured restore allowlist');
-}
-const sameSourceDestination = stagingEndpoint.project && sourceEndpoint.project
-  ? stagingEndpoint.project === sourceEndpoint.project
-  : stagingEndpoint.host === sourceEndpoint.host && stagingEndpoint.database === sourceEndpoint.database;
-if (sameSourceDestination) {
-  fail('staging database resolves to the configured source database; refusing destructive restore');
+  const stagingEndpoint = parsePostgresEndpoint(stagingUri, 'staging database');
+  const sourceEndpoint = parsePostgresEndpoint(sourceUri, 'source database');
+  if (stagingEndpoint.host !== expectedStagingHost.trim().toLowerCase()) {
+    fail('staging database host does not match the configured restore allowlist');
+  }
+  if (!stagingEndpoint.project || stagingEndpoint.project !== expectedStagingProject.trim().toLowerCase()) {
+    fail('staging database project does not match the configured restore allowlist');
+  }
+  const sameSourceDestination = stagingEndpoint.project && sourceEndpoint.project
+    ? stagingEndpoint.project === sourceEndpoint.project
+    : stagingEndpoint.host === sourceEndpoint.host && stagingEndpoint.database === sourceEndpoint.database;
+  if (sameSourceDestination) {
+    fail('staging database resolves to the configured source database; refusing destructive restore');
+  }
 }
 if (!dryRun && (!expectedConfirmation || confirmTarget !== expectedConfirmation)) {
   fail(`destructive restore requires --confirm-target ${expectedConfirmation || '<configured-target>'}`);
@@ -233,7 +277,9 @@ try {
 
 console.log(`[DRILL] ${target}`);
 console.log(`        remote: ${remote}:${remotePath}`);
-console.log('        staging: <redacted; resolved from configured environment variable>');
+console.log(localDrill
+  ? '        destination: local ephemeral PostgreSQL + local Storage archive ($0/month; zero remote mutation)'
+  : '        staging: <redacted; resolved from configured environment variable>');
 console.log(`        max age: ${maxAgeDays} days`);
 console.log(`        restore contract: ${restoreContract.path} (${restoreContract.status})`);
 
@@ -268,7 +314,79 @@ function run(cmd, args, opts = {}) {
   return { ok: r.status === 0, code: r.status, stdout: r.stdout || '', stderr: r.stderr || '' };
 }
 
+function sanitizedLocalPgEnv() {
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (/^(?:PG[A-Z_]*|.*DATABASE_URL.*|.*SUPABASE.*|.*SERVICE_ROLE.*|.*_(?:URI|URL|DSN|HOST|REF|PROJECT|RECIPIENT|IDENTITY|REMOTE|KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE)(?:_.*)?)$/i.test(key)) continue;
+    env[key] = value;
+  }
+  return env;
+}
+
+function startLocalPostgresCluster() {
+  const runId = `local-pg-${Date.now()}-${process.pid}`;
+  const runDir = join(workDir, runId);
+  const pgdata = join(runDir, 'pgdata');
+  const sockDir = join(runDir, 'sock');
+  const logFile = join(runDir, 'postgres.log');
+  mkdirSync(sockDir, { recursive: true });
+  const env = sanitizedLocalPgEnv();
+
+  const init = run(initdbPath, ['-D', pgdata, '-U', 'postgres', '-A', 'trust', '--encoding=UTF8', '--no-sync'], { env });
+  if (init.spawnError || !init.ok) {
+    try { rmSync(runDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+    fail('local PostgreSQL initdb failed');
+  }
+
+  const useTcp = process.platform === 'win32';
+  const port = useTcp ? String(55432 + (process.pid % 1000)) : '';
+  const pgOpts = useTcp
+    ? `-c listen_addresses=127.0.0.1 -p ${port} -c fsync=off`
+    : `-c listen_addresses='' -k ${sockDir} -c fsync=off`;
+
+  activeLocalPg = { runDir, pgdata, pgCtlPath, host: useTcp ? '127.0.0.1' : sockDir, port, env };
+  const start = run(pgCtlPath, ['-D', pgdata, '-l', logFile, '-o', pgOpts, 'start'], { env });
+  if (start.spawnError || !start.ok) {
+    fail('local PostgreSQL cluster failed to start');
+  }
+
+  const readyArgs = useTcp ? ['-h', '127.0.0.1', '-p', port, '-U', 'postgres', '-d', 'postgres'] : ['-h', sockDir, '-U', 'postgres', '-d', 'postgres'];
+  let ready = false;
+  for (let i = 0; i < 40; i += 1) {
+    const probe = run(pgIsReadyPath, readyArgs, { env });
+    if (probe.ok) { ready = true; break; }
+  }
+  if (!ready) fail('local PostgreSQL cluster did not become ready');
+
+  // Pre-create common Supabase roles idempotently so SQL dumps with RLS/GRANT statements restore cleanly.
+  const roleBootstrap = [
+    "DO $$ DECLARE r text; BEGIN",
+    "  FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role','authenticator','supabase_admin'] LOOP",
+    "    BEGIN EXECUTE format('CREATE ROLE %I NOLOGIN', r); EXCEPTION WHEN duplicate_object THEN NULL; END;",
+    "  END LOOP;",
+    "END $$;",
+  ].join('\n');
+  const prep = runLocalPsql(['-v', 'ON_ERROR_STOP=1', '-c', roleBootstrap]);
+  if (!prep.ok) fail('local PostgreSQL role bootstrap failed');
+}
+
+function runLocalPsql(args) {
+  if (!activeLocalPg) fail('local PostgreSQL cluster is not running');
+  const connArgs = activeLocalPg.port
+    ? ['-h', activeLocalPg.host, '-p', activeLocalPg.port, '-U', 'postgres', '-d', 'postgres']
+    : ['-h', activeLocalPg.host, '-U', 'postgres', '-d', 'postgres'];
+  const childEnv = {
+    ...activeLocalPg.env,
+    PGHOST: activeLocalPg.host,
+    ...(activeLocalPg.port ? { PGPORT: activeLocalPg.port } : {}),
+    PGUSER: 'postgres',
+    PGDATABASE: 'postgres',
+  };
+  return run(psqlPath, [...connArgs, ...args], { env: childEnv });
+}
+
 function runPsql(args) {
+  if (localDrill) return runLocalPsql(args);
   // libpq does NOT expand a URI placed in PGDATABASE (it would silently target localhost), so the
   // URI is split into discrete PG* env vars. Keeping it in the child environment means process
   // listings, test spies, command previews, and failure logs never expose the database URL.
@@ -419,6 +537,24 @@ function createStorageRequest(staging, stagingKey) {
 
 async function preflightStagingStorage(storageVerification) {
   if (!storageVerification) return null;
+  const expectedBuckets = (storageVerification.manifest.buckets || []).map(canonicalBucket)
+    .sort((a, b) => a.id.localeCompare(b.id));
+  if (new Set(expectedBuckets.map((bucket) => bucket.id)).size !== expectedBuckets.length) {
+    throw new Error('Storage manifest contains duplicate bucket identifiers');
+  }
+  for (const { entry } of storageVerification.checked) canonicalObjectMetadata(entry);
+
+  if (localDrill) {
+    const archiveRoot = join(workDir, `local-storage-${Date.now()}-${process.pid}`);
+    mkdirSync(join(archiveRoot, 'objects'), { recursive: true });
+    mkdirSync(join(archiveRoot, 'meta'), { recursive: true });
+    activeLocalStorageDir = archiveRoot;
+    if (readdirSync(join(archiveRoot, 'objects')).length !== 0) {
+      throw new Error('local Storage archive is unexpectedly nonempty');
+    }
+    return { archiveRoot, expectedBuckets };
+  }
+
   const storage = t.storage;
   const sourceUrl = process.env[String(storage?.source_url_env || '')];
   const stagingUrl = process.env[String(storage?.staging_url_env || '')];
@@ -431,13 +567,6 @@ async function preflightStagingStorage(storageVerification) {
   const source = storageProjectFromUrl(sourceUrl, sourceProject, 'source');
   const staging = storageProjectFromUrl(stagingUrl, stagingProject, 'staging');
   if (source.project === staging.project) fail('Storage staging project violates source/destination isolation');
-
-  const expectedBuckets = (storageVerification.manifest.buckets || []).map(canonicalBucket)
-    .sort((a, b) => a.id.localeCompare(b.id));
-  if (new Set(expectedBuckets.map((bucket) => bucket.id)).size !== expectedBuckets.length) {
-    throw new Error('Storage manifest contains duplicate bucket identifiers');
-  }
-  for (const { entry } of storageVerification.checked) canonicalObjectMetadata(entry);
 
   const request = createStorageRequest(staging, stagingKey);
   const stagingInventory = await inventoryStorage(request);
@@ -455,8 +584,82 @@ async function preflightStagingStorage(storageVerification) {
   return { request, expectedBuckets };
 }
 
+function safeLocalArchiveTarget(baseDir, bucketId, objectPath) {
+  const parts = [bucketId, ...String(objectPath).split('/')];
+  if (!bucketId || parts.some((p) => !p || p === '.' || p === '..' || p.includes('\\') || p.includes('\0'))) {
+    throw new Error('Storage object path is unsafe for local archive restore');
+  }
+  const targetPath = resolve(baseDir, ...parts);
+  const rootPrefix = resolve(baseDir) + sep;
+  if (!targetPath.startsWith(rootPrefix)) {
+    throw new Error('Storage object path escaped local archive directory');
+  }
+  return targetPath;
+}
+
+function walkLocalArchiveObjects(objectsRoot, bucketId, prefixParts = []) {
+  const dir = join(objectsRoot, bucketId, ...prefixParts);
+  if (!existsSync(dir)) return [];
+  const found = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const nextParts = [...prefixParts, entry.name];
+    if (entry.isDirectory()) found.push(...walkLocalArchiveObjects(objectsRoot, bucketId, nextParts));
+    else if (entry.isFile()) found.push({ bucket: bucketId, path: nextParts.join('/'), filePath: join(dir, entry.name) });
+  }
+  return found;
+}
+
 async function restoreVerifiedStorage(storageVerification, stagingStorage) {
   if (!storageVerification || !stagingStorage) return null;
+  if (localDrill) {
+    const { archiveRoot, expectedBuckets } = stagingStorage;
+    const objectsRoot = join(archiveRoot, 'objects');
+    const metaRoot = join(archiveRoot, 'meta');
+    if (readdirSync(objectsRoot).length !== 0) throw new Error('local Storage archive became nonempty before restore');
+    writeFileSync(join(archiveRoot, 'buckets.json'), JSON.stringify(expectedBuckets, null, 2), 'utf8');
+
+    for (const { entry, artifact } of storageVerification.checked) {
+      const metadata = canonicalObjectMetadata(entry);
+      const decrypted = run(agePath, ['--decrypt', ...ageIdentityArgs, artifact.path], { encoding: 'buffer' });
+      if (!decrypted.ok || !Buffer.isBuffer(decrypted.stdout) || decrypted.stdout.length !== Number(entry.bytes)
+        || sha256Buffer(decrypted.stdout) !== String(entry.sha256).toLowerCase()) {
+        throw new Error('Storage byte checksum changed after preflight');
+      }
+      const objectFile = safeLocalArchiveTarget(objectsRoot, entry.bucket, entry.path);
+      const metaFile = safeLocalArchiveTarget(metaRoot, entry.bucket, `${entry.path}.json`);
+      mkdirSync(dirname(objectFile), { recursive: true });
+      mkdirSync(dirname(metaFile), { recursive: true });
+      writeFileSync(objectFile, decrypted.stdout, { flag: 'wx' });
+      writeFileSync(metaFile, JSON.stringify({ content_type: metadata.content_type, cache_control: metadata.cache_control }), { flag: 'wx' });
+    }
+
+    // Re-read buckets, every object byte, and every metadata sidecar independently from disk.
+    const readBuckets = JSON.parse(readFileSync(join(archiveRoot, 'buckets.json'), 'utf8'));
+    if (!sameJson(readBuckets, expectedBuckets)) throw new Error('local Storage bucket metadata parity mismatch');
+    const expectedByLocation = new Map(storageVerification.checked.map(({ entry }) => [`${entry.bucket}\0${entry.path}`, entry]));
+    const restoredFiles = expectedBuckets.flatMap((bucket) => walkLocalArchiveObjects(objectsRoot, bucket.id));
+    if (restoredFiles.length !== expectedByLocation.size) throw new Error('local Storage object cardinality mismatch');
+    const restoredRecords = [];
+    for (const obj of restoredFiles) {
+      const expected = expectedByLocation.get(`${obj.bucket}\0${obj.path}`);
+      if (!expected) throw new Error('local Storage archive contains an unexpected object');
+      const metadata = canonicalObjectMetadata(expected);
+      const bytes = readFileSync(obj.filePath);
+      const metaFile = safeLocalArchiveTarget(metaRoot, obj.bucket, `${obj.path}.json`);
+      const diskMeta = JSON.parse(readFileSync(metaFile, 'utf8'));
+      if (bytes.length !== Number(expected.bytes) || sha256Buffer(bytes) !== String(expected.sha256).toLowerCase()
+        || diskMeta.content_type !== metadata.content_type || diskMeta.cache_control !== metadata.cache_control) {
+        throw new Error('local Storage byte or metadata parity mismatch');
+      }
+      restoredRecords.push(expected);
+    }
+    const freshAggregates = storageModeAggregates(restoredRecords);
+    if (!sameJson(freshAggregates, storageVerification.modeAggregates)) {
+      throw new Error('local Storage mode aggregate parity mismatch');
+    }
+    return freshAggregates;
+  }
+
   const { request, expectedBuckets } = stagingStorage;
   const existing = await inventoryStorage(request);
   if (existing.objects.length !== 0) throw new Error('staging Storage became nonempty before restore');
@@ -686,19 +889,26 @@ const localCiphertext = join(workDir, databaseArtifact.name);
 const localDump = localCiphertext.replace(/\.age$/, '');
 const sidecarName = remoteEvidence.sidecarName;
 
-// ---- DRY-RUN: validate remote evidence + plan; do not decrypt or mutate staging. ----
+// ---- DRY-RUN: validate remote evidence + plan; do not decrypt or mutate staging/local cluster. ----
 if (dryRun) {
-  console.log('[DRY-RUN] Verified complete receipt-bound ciphertext artifact set; would copy and hash-verify every database and Storage ciphertext before decrypting or mutating staging');
+  console.log('[DRY-RUN] Verified complete receipt-bound ciphertext artifact set; would copy and hash-verify every database and Storage ciphertext before decrypting or restoring');
   console.log(`[DRY-RUN] Plan for target '${target}':`);
   console.log(`  1. rclone copy ${remoteEvidence.artifacts.length} receipt-bound ciphertext artifact(s) to ${workDir}`);
   console.log(`  2. verify every previously read-back sidecar + ciphertext hash (including ${remoteEvidence.storageArtifacts.length} opaque Storage byte artifact(s))`);
   console.log(`  3. age --decrypt --identity <redacted> ${newest.name} -> ${basename(localDump)}`);
   console.log(`  4. gunzip ${basename(localDump)} -> ${basename(localDump).replace(/\.gz$/, '')}`);
-  console.log('  5. psql (connection via child environment) -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; ..."');
-  console.log('  6. psql (connection via child environment) -v ON_ERROR_STOP=1 -f <decompressed.sql>');
-  console.log(`  7. Run ${restoreContract.verificationQueries.length} restore-manifest verification query/queries without logging query output`);
-  console.log('  (dry-run; not executing rclone, gunzip, or psql; staging DB untouched)');
-  writeRunSummary('skipped', `dry-run for ${target}; selected ${newest.name}`);
+  if (localDrill) {
+    console.log('  5. initdb + pg_ctl start ephemeral local PostgreSQL cluster ($0/mo; isolated Unix socket/loopback)');
+    console.log('  6. psql (local ephemeral connection) -v ON_ERROR_STOP=1 -f <decompressed.sql> + local Storage archive byte/mode read-back');
+    console.log(`  7. Run ${restoreContract.verificationQueries.length} restore-manifest verification query/queries, then stop and remove ephemeral local cluster`);
+    console.log('  (dry-run --local-drill; not executing rclone, gunzip, initdb, or psql; remote projects untouched)');
+  } else {
+    console.log('  5. psql (connection via child environment) -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; ..."');
+    console.log('  6. psql (connection via child environment) -v ON_ERROR_STOP=1 -f <decompressed.sql>');
+    console.log(`  7. Run ${restoreContract.verificationQueries.length} restore-manifest verification query/queries without logging query output`);
+    console.log('  (dry-run; not executing rclone, gunzip, or psql; staging DB untouched)');
+  }
+  writeRunSummary('skipped', `dry-run${localDrill ? ' (local)' : ''} for ${target}; selected ${newest.name}`);
   process.exit(0);
 }
 
@@ -788,8 +998,13 @@ let sqlSizeKb = 0;
 try { sqlSizeKb = Math.round((statSync(sqlFile).size / 1024) * 10) / 10; } catch { /* report 0 */ }
 console.log(`        decompressed: ${sqlSizeKb} KB`);
 
-// ---- STEP 4: wipe staging schema + restore via psql (matches .ps1 exactly). ----
-console.log('[STEP 4] Wiping staging schema + restoring...');
+// ---- STEP 4: boot ephemeral local cluster (when --local-drill) + wipe schema + restore via psql. ----
+if (localDrill) {
+  console.log('[STEP 4] Booting ephemeral local PostgreSQL cluster + restoring...');
+  startLocalPostgresCluster();
+} else {
+  console.log('[STEP 4] Wiping staging schema + restoring...');
+}
 const wipeSql = 'DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO PUBLIC;';
 const wipe = runPsql(['-c', wipeSql]);
 if (wipe.spawnError) {
@@ -850,6 +1065,7 @@ const report = [
   '| Item | Value |',
   '|---|---|',
   `| Backup file | ${newest.name} |`,
+  `| Destination | ${localDrill ? 'local-ephemeral-postgres + local-storage-archive ($0/mo; --local-drill)' : 'remote-staging'} |`,
   `| Backup timestamp | ${newestTsStr} |`,
   `| Compressed size | ${sizeKb} KB |`,
   `| Uncompressed SQL | ${sqlSizeKb} KB |`,
@@ -880,7 +1096,8 @@ try {
   fail(`could not write report ${reportPath}: ${e.message}`);
 }
 
-// ---- Cleanup local work files (best-effort, matches .ps1 SilentlyContinue). ----
+// ---- Cleanup local work files & ephemeral cluster (best-effort, matches .ps1 SilentlyContinue). ----
+stopLocalResources();
 cleanup(...localArtifacts.map((item) => item.path), localDump, sqlFile);
 
 // ---- Final verdict -> run-summary + exit code. ----

@@ -99,6 +99,6 @@ Print each open card in full, then the answers that standing preferences or due 
    Copy the option's full text; use `Kind: own words` for an answer that is not one of the options.
 4. Remove the card from `PENDING_APPROVALS.md`. Leave every other section as it was.
 
-Apply one answer set at a time. The decide command holds `PENDING_APPROVALS.md.lock` while it writes; if a stopped run left that file behind, check that no other run is active, then delete it.
+Apply one answer set at a time. The full edition's decide command holds a lock file beside `PENDING_APPROVALS.md` while it writes; if a stopped run left it behind, check that no other run is active, then ask the owner before deleting it.
 
 A card records a choice. Doing what was chosen still needs the usual permission for that action.

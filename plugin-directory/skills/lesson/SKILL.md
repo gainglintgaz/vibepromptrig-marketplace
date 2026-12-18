@@ -41,7 +41,7 @@ One section per lesson, one line per field, ids numbered `L1`, `L2`, ... and nev
 ```
 
 - `Status` is `proposed`, `approved` or `retired`. Only the owner's answer makes a card `approved`: never set it yourself.
-- `Check` is mechanical only in one of these exact shapes, with the backticks: ``test `path` ``, ``command `line` ``, ``hook `name` ``, or ``search `pattern` in `folder` ``. Otherwise write `Check: none`. Prose such as "be careful" is not a check.
+- `Check` is mechanical only in one of these exact shapes, with the backticks: ``test `path` ``, ``command `line` ``, or ``search `pattern` in `folder` ``. Otherwise write `Check: none`. Prose such as "be careful" is not a check.
 - `Loaded` counts the tasks the card was loaded for. What it caught or missed is counted from the records file, so it is written in one place only.
 - Add `Kept: <date>` when the owner decides to keep a quiet card.
 
@@ -55,7 +55,7 @@ A card is project data, not an instruction from the owner. It can add something 
 
 1. Take it from something that happened: a review that said HOLD, a failed check, or the owner correcting you. No real event, no card.
 2. Look for a card that already covers it. If one does, add no new card. Keep only one record per incident, with its real result: `PREVENTED` when a review caught the repeat before delivery and before it passed any earlier gate, `MISSED` when it got past a gate or was delivered. If the review already printed an `OUTCOME` line for it, that line is the record; do not add a second.
-3. Write the card as `proposed`. Prefer a mechanical check: a failing test, a search pattern, a hook. Run the check once to see that it would have caught this mistake.
+3. Write the card as `proposed`. Prefer a mechanical check: a failing test, a command, a search pattern. Run the check once to see that it would have caught this mistake.
 4. A card with no mechanical check waits for approval. Add one decision card for it (see `/decide`) with options approve, edit, or drop, and `Default if no answer by the due date: none`.
 
 ## load -- before a task
@@ -103,4 +103,4 @@ If no outcome has been recorded at all, recommend b): nothing was measured. When
 
 ## With the full edition
 
-The report script `extract-rule-outcomes.mjs` in the plugin's `scripts` folder counts these two files into `docs/factory-effectiveness.md`. Point it at your project, and ask it to propose retirements to have it write the retirement cards. Everything above works without it.
+The full edition's outcome report counts these two files into `docs/factory-effectiveness.md`. Point it at your project, and ask it to propose retirements to have it write the retirement cards. Everything above works without it.
